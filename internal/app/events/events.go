@@ -150,7 +150,11 @@ func delete(ctx *gin.Context) {
 		return
 	}
 
-	er.DeleteByID(id)
+	if err := er.DeleteByID(id); err != nil {
+		log.Printf("failed to delete event %d: %v", existing.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete run"})
+		return
+	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
 }
 
@@ -192,7 +196,8 @@ func attend(ctx *gin.Context) {
 
 	ar := models.AttendanceRepo{}
 	if err := ar.Attend(event.ID, user.ID, body.OptionID); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("failed to attend event %d for user %d: %v", event.ID, user.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to attend run"})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
@@ -213,7 +218,8 @@ func drop(ctx *gin.Context) {
 	}
 	ar := models.AttendanceRepo{}
 	if err := ar.Drop(event.ID, user.ID); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("failed to drop event %d for user %d: %v", event.ID, user.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to drop run"})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
