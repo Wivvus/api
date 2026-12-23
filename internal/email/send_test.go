@@ -27,8 +27,8 @@ func deliverTo(handle func(*textproto.Conn)) (time.Duration, error) {
 	return time.Since(start), err
 }
 
-// receive accepts everything up to and including the message, but doesn't reply to it.
-func receive(c *textproto.Conn) {
+// receiveUntilData accepts everything up to and including DATA, but doesn't read the message.
+func receiveUntilData(c *textproto.Conn) {
 	c.PrintfLine("220 ready")
 	for {
 		line, err := c.ReadLine()
@@ -37,11 +37,16 @@ func receive(c *textproto.Conn) {
 		}
 		if line == "DATA" {
 			c.PrintfLine("354 go ahead")
-			c.ReadDotBytes()
 			return
 		}
 		c.PrintfLine("250 ok")
 	}
+}
+
+// receive accepts everything up to and including the message, but doesn't reply to it.
+func receive(c *textproto.Conn) {
+	receiveUntilData(c)
+	c.ReadDotBytes()
 }
 
 func ignore(c *textproto.Conn) { io.Copy(io.Discard, c.R) }
@@ -60,6 +65,7 @@ func TestDeliver(t *testing.T) {
 			c.PrintfLine("220 ready")
 			c.ReadLine()
 		}, wantErr: io.ErrClosedPipe},
+		{name: "dropped before the message body", handle: receiveUntilData, wantErr: io.ErrClosedPipe},
 		{name: "late acceptance", handle: func(c *textproto.Conn) {
 			receive(c)
 			time.Sleep(acceptTimeout - time.Second)

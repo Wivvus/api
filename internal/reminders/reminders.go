@@ -1,6 +1,7 @@
 package reminders
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -20,6 +21,8 @@ func Start() {
 	}()
 }
 
+// run treats an unconfirmed email as sent, because it would otherwise go out again on
+// every run while the event is in the window. Other failures are retried on the next run.
 func run() {
 	er := models.EventRepo{}
 	ar := models.AttendanceRepo{}
@@ -31,7 +34,9 @@ func run() {
 		for _, user := range ar.AttendeesNeedingReminderForEvent(event.ID) {
 			if err := email.SendEventReminder(user.Email, user.Name, event.Name, event.LocalStartTime(), eventURL); err != nil {
 				log.Printf("failed to send reminder to user %d for event %d: %s", user.ID, event.ID, failureReason(err, user.Email))
-				continue
+				if !errors.Is(err, email.ErrUnconfirmed) {
+					continue
+				}
 			}
 			ar.MarkReminderSent(event.ID, user.ID)
 		}
@@ -48,7 +53,9 @@ func run() {
 		for _, user := range ar.AttendeesNeedingRatingReminderForEvent(event.ID, event.CreatorUserID) {
 			if err := email.SendRatingReminder(user.Email, user.Name, event.Name, creatorName, eventURL); err != nil {
 				log.Printf("failed to send rating reminder to user %d for event %d: %s", user.ID, event.ID, failureReason(err, user.Email))
-				continue
+				if !errors.Is(err, email.ErrUnconfirmed) {
+					continue
+				}
 			}
 			ar.MarkRatingReminderSent(event.ID, user.ID)
 		}

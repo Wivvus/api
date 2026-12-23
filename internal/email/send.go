@@ -20,8 +20,11 @@ const (
 	acceptTimeout = 10 * time.Minute
 )
 
-// ErrUnconfirmed means that the whole message was sent, but that the server didn't say
-// whether it accepted it. Sending it again could deliver it twice.
+// ErrUnconfirmed means that the message was sent, but that the server didn't say whether
+// it accepted it. Sending it again could deliver it twice. Usually the server has the whole
+// message, but not always: the connection may have dropped before all of it arrived, or
+// before the final dot could be written. The error is also the same if a refusal of several
+// lines was cut off.
 var ErrUnconfirmed = errors.New("the email may have been sent, as the mail server didn't confirm it")
 
 // sendMail replaces smtp.SendMail, which has no timeout, for one recipient. It differs in
