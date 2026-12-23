@@ -203,7 +203,7 @@ func TestSendFunctions(t *testing.T) {
 			return SendPasswordReset(to, "https://example.com/reset")
 		}},
 		{"verification", "Verify your email for Wivvus", func() error {
-			return SendVerification(to, "Zoë", "https://example.com/verify")
+			return SendVerification(to, "https://example.com/verify")
 		}},
 	}
 	for _, tt := range tests {
@@ -220,5 +220,19 @@ func TestSendFunctions(t *testing.T) {
 			}
 			checkMessage(t, []byte(raw), "runs@example.com", to, tt.subject, body)
 		})
+	}
+}
+
+func TestSendVerificationBody(t *testing.T) {
+	received := receiveOne(t)
+	if err := SendVerification("zoe@example.com", "https://example.com/verify"); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(string(<-received), "\n\n")
+	if !strings.HasPrefix(body, "Hi,\n\nThanks for signing up") {
+		t.Errorf("body starts with %.40q", body)
+	}
+	if !strings.Contains(body, "\n\nhttps://example.com/verify\n\n") {
+		t.Errorf("body doesn't contain the link: %q", body)
 	}
 }

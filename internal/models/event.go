@@ -180,10 +180,13 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) Events {
 	return events
 }
 
+// ValidateEvent checks the event's details and trims its name.
 func ValidateEvent(e *Event) error {
-	if e.Name == "" {
-		return fmt.Errorf("event name is required")
+	name, err := cleanName("event name", e.Name)
+	if err != nil {
+		return err
 	}
+	e.Name = name
 	if e.Location.Lat == 0 && e.Location.Long == 0 {
 		return fmt.Errorf("location is required")
 	}

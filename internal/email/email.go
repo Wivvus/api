@@ -148,7 +148,8 @@ If you didn't request this, you can ignore this email.`, link)
 	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
 }
 
-func SendVerification(toEmail, name, verificationLink string) error {
+// SendVerification doesn't take the name given at sign-up, because the address isn't known to be theirs yet.
+func SendVerification(toEmail, verificationLink string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
 	user := os.Getenv("SMTP_USER")
@@ -160,7 +161,7 @@ func SendVerification(toEmail, name, verificationLink string) error {
 	}
 
 	subject := "Verify your email for Wivvus"
-	body := fmt.Sprintf(`Hi %s,
+	body := fmt.Sprintf(`Hi,
 
 Thanks for signing up for Wivvus. Please verify your email and set your password by clicking the link below:
 
@@ -168,7 +169,7 @@ Thanks for signing up for Wivvus. Please verify your email and set your password
 
 This link expires in 24 hours.
 
-If you didn't create an account, you can ignore this email.`, name, verificationLink)
+If you didn't create an account, you can ignore this email.`, verificationLink)
 
 	msg := buildMessage(from, toEmail, subject, body)
 
