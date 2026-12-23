@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Git workflow
 
-**Never run `git commit` or `git push` without explicit confirmation from the user.** After making changes, summarise what was done and ask before running any git commands.
+You may commit and push without asking for confirmation once the work is finished and the build and tests pass. Summarise what was done afterwards. Pushing to `main` deploys to the live site, so only push shippable work there. Never force-push without asking.
 
 ## Repositories
 
