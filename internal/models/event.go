@@ -7,6 +7,11 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	SportRun  = "run"
+	SportRide = "ride"
+)
+
 type Events []*Event
 
 func (e Events) ToAPI() []*EventAPIDecorator {
@@ -20,6 +25,9 @@ func (e Events) ToAPI() []*EventAPIDecorator {
 
 type Event struct {
 	gorm.Model
+	// Sport is decided by the server, not bound from requests. The column
+	// default also backfills events that predate the column as runs.
+	Sport         string    `json:"-" gorm:"not null;default:run"`
 	Name          string    `json:"name"`
 	Description   string    `json:"description"`
 	StartTime     time.Time `json:"start_time"`
@@ -33,13 +41,15 @@ type Event struct {
 
 type EventAPIDecorator struct {
 	ID               uint              `json:"id"`
+	Sport            string            `json:"sport"`
 	Name             string            `json:"name"`
 	Description      string            `json:"description"`
 	StartTime        time.Time         `json:"start_time"`
 	Timezone         string            `json:"timezone"`
 	DistanceKm       float64           `json:"distance_km"`
-	PaceMinKm        float64           `json:"pace_min_km"`
-	AllPaces         bool              `json:"all_paces"`
+	PaceMinKm        *float64          `json:"pace_min_km,omitempty"` // runs only
+	AllPaces         *bool             `json:"all_paces,omitempty"`   // runs only
+	Ride             *RideDetailsAPI   `json:"ride,omitempty"`        // rides only
 	Location         Location          `json:"location"`
 	CreatorID        uint              `json:"creator_id"`
 	CreatorName      string            `json:"creator_name"`
@@ -61,15 +71,13 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 		creatorName = creator.Name
 		creatorAvatarURL = creator.AvatarURL
 	}
-	return &EventAPIDecorator{
+	ret := &EventAPIDecorator{
 		ID:               e.ID,
 		Name:             e.Name,
 		Description:      e.Description,
 		StartTime:        e.LocalStartTime(),
 		Timezone:         e.TimeLocation().String(),
 		DistanceKm:       e.DistanceKm,
-		PaceMinKm:        e.PaceMinKm,
-		AllPaces:         e.AllPaces,
 		Location:         e.Location,
 		CreatorID:        e.CreatorUserID,
 		CreatorName:      creatorName,
@@ -78,6 +86,26 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 		CreatorRating:    rr.AverageForCreator(e.CreatorUserID),
 		Options:          or.ForEvent(e.ID),
 	}
+	var ride *RideDetails
+	if e.Sport == SportRide {
+		rdr := &RideDetailsRepo{}
+		ride = rdr.ForEvent(e.ID)
+	}
+	ret.setSportFields(e, ride)
+	return ret
+}
+
+// setSportFields sets the sport and the fields that only apply to that sport.
+func (d *EventAPIDecorator) setSportFields(e *Event, ride *RideDetails) {
+	d.Sport = e.Sport
+	if e.Sport == SportRide {
+		if ride != nil {
+			d.Ride = ride.ToAPI()
+		}
+		return
+	}
+	d.PaceMinKm = &e.PaceMinKm
+	d.AllPaces = &e.AllPaces
 }
 
 type EventRepo struct {
@@ -147,7 +175,9 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) Events {
 	return events
 }
 
-func ValidateEvent(e *Event) error {
+// ValidateEvent validates the fields shared by all sports plus those specific to
+// the event's sport. ride is only used for rides; pass nil for runs.
+func ValidateEvent(e *Event, ride *RideDetails) error {
 	if e.Name == "" {
 		return fmt.Errorf("event name is required")
 	}
@@ -160,7 +190,14 @@ func ValidateEvent(e *Event) error {
 	if e.StartTime.Before(time.Now()) {
 		return fmt.Errorf("start time must be in the future")
 	}
-	return nil
+	switch e.Sport {
+	case SportRun:
+		return nil
+	case SportRide:
+		return validateRideDetails(ride)
+	default:
+		return fmt.Errorf("sport must be one of run, ride")
+	}
 }
 
 func (e *EventRepo) EventsForRatingReminder() Events {
