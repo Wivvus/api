@@ -36,7 +36,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 ## Architecture
 
-**Entry point:** `cmd/api/main.go` — initialises auth, JWT, DB, metrics, reminder scheduler, then starts Gin on `:8080`.
+**Entry point:** `cmd/api/main.go` — initialises auth, JWT, DB, metrics, reminder scheduler, address lookups, then starts Gin on `:8080`.
 
 **Package layout under `internal/`:**
 
@@ -51,6 +51,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 | `tokens/` | HS256 JWT sign/verify, 30-day expiry |
 | `storage/` | DigitalOcean Spaces (S3-compatible) for avatar storage. Google avatars are lazily copied to Spaces on first authenticated request. |
 | `reminders/` | Background goroutine sending email reminders 12 hours before events and rating-request emails 12 hours after |
+| `geocoder/` | Background goroutine looking up the addresses of upcoming events' pins, one a minute |
 | `email/` | Transactional email sending |
 | `metrics/` | PostHog server-side event tracking |
 
@@ -72,3 +73,6 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 **Required env vars** (all in `wivvus.env`):
 `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, `PG_DB`, `DO_SPACES_KEY`, `DO_SPACES_SECRET`, `DO_SPACES_BUCKET`, `DO_SPACES_REGION`, `DO_SPACES_ENDPOINT`, `APP_URL`
+
+**Optional env vars:**
+- `GEOCODER_URL` — base URL of a Nominatim-compatible service, used to look up the addresses of runs from their pins (e.g. `https://nominatim.openstreetmap.org`). Nothing is looked up when it isn't set. Leave it unset for local development. The public service must be used within its [usage policy](https://operations.osmfoundation.org/policies/nominatim/): keep the low request rate, and credit OpenStreetMap wherever addresses are shown.

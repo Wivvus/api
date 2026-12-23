@@ -42,6 +42,7 @@ type EventAPIDecorator struct {
 	PaceMinKm        float64           `json:"pace_min_km"`
 	AllPaces         bool              `json:"all_paces"`
 	Location         Location          `json:"location"`
+	Address          *AddressAPI       `json:"address"`
 	CreatorID        uint              `json:"creator_id"`
 	CreatorName      string            `json:"creator_name"`
 	CreatorAvatarURL string            `json:"creator_avatar_url"`
@@ -55,6 +56,7 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 	rr := &RatingRepo{}
 	ur := &UserRepo{}
 	or := &EventOptionRepo{}
+	pr := &PinAddressRepo{}
 	creator := ur.FindByID(fmt.Sprintf("%d", e.CreatorUserID))
 	creatorName := ""
 	creatorAvatarURL := ""
@@ -72,6 +74,7 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 		PaceMinKm:        e.PaceMinKm,
 		AllPaces:         e.AllPaces,
 		Location:         e.Location,
+		Address:          pr.ForLocation(e.Location),
 		CreatorID:        e.CreatorUserID,
 		CreatorName:      creatorName,
 		CreatorAvatarURL: creatorAvatarURL,
