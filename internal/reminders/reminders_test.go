@@ -3,7 +3,21 @@ package reminders
 import (
 	"errors"
 	"testing"
+
+	"github.com/Wivvus/api/internal/models"
+	"gorm.io/gorm"
 )
+
+func TestEventPage(t *testing.T) {
+	for sport, want := range map[string]string{
+		models.SportRun:  "https://example.com/run/7",
+		models.SportRide: "https://example.com/ride/7",
+	} {
+		if got := eventPage("https://example.com", &models.Event{Model: gorm.Model{ID: 7}, Sport: sport}); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
 
 func TestFailureReason(t *testing.T) {
 	tests := []struct {

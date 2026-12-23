@@ -47,8 +47,8 @@ func buildMessage(from, to, subject, body string) []byte {
 		headerValue(from), headerValue(to), encodeSubject(subject), body))
 }
 
-// SendEventReminder emails a reminder; startTime should already be in the event's timezone.
-func SendEventReminder(toEmail, name, eventName string, startTime time.Time, eventURL string) error {
+// SendEventReminder emails a reminder; sport is "run" or "ride", and startTime should already be in the event's timezone.
+func SendEventReminder(toEmail, name, sport, eventName string, startTime time.Time, eventURL string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
 	user := os.Getenv("SMTP_USER")
@@ -66,7 +66,7 @@ This is a reminder that you're signed up for "%s", which starts at %s.
 
 View the event: %s
 
-See you on the run!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), eventURL)
+See you on the %s!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), eventURL, sport)
 
 	msg := buildMessage(from, toEmail, subject, body)
 
@@ -79,7 +79,8 @@ See you on the run!`, name, eventName, startTime.Format("Monday 2 January 2006 a
 	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
 }
 
-func SendRatingReminder(toEmail, name, eventName, creatorName, eventURL string) error {
+// SendRatingReminder asks for a rating; sport is "run" or "ride".
+func SendRatingReminder(toEmail, name, sport, eventName, creatorName, eventURL string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
 	user := os.Getenv("SMTP_USER")
@@ -95,14 +96,18 @@ func SendRatingReminder(toEmail, name, eventName, creatorName, eventURL string) 
 	if creatorName != "" {
 		ownerPossessive = creatorName + "'s"
 	}
+	participants := "runners"
+	if sport == "ride" {
+		participants = "riders"
+	}
 	body := fmt.Sprintf(`Hi %s,
 
-We hope you enjoyed %s %s run! How did it go?
+We hope you enjoyed %s %s %s! How did it go?
 
 Leave a rating and optional comment here:
 %s
 
-Your feedback helps other runners find great events.`, name, ownerPossessive, eventName, eventURL)
+Your feedback helps other %s find great events.`, name, ownerPossessive, eventName, sport, eventURL, participants)
 
 	msg := buildMessage(from, toEmail, subject, body)
 

@@ -194,10 +194,10 @@ func TestSendFunctions(t *testing.T) {
 		send          func() error
 	}{
 		{"event reminder", "Reminder: Café X-Extra: run starts in 12 hours", func() error {
-			return SendEventReminder(to, "Zoë", eventName, start, "https://example.com/run/1")
+			return SendEventReminder(to, "Zoë", "run", eventName, start, "https://example.com/run/1")
 		}},
 		{"rating reminder", "How was Café X-Extra: run?", func() error {
-			return SendRatingReminder(to, "Zoë", eventName, "André", "https://example.com/run/1/review")
+			return SendRatingReminder(to, "Zoë", "run", eventName, "André", "https://example.com/run/1/review")
 		}},
 		{"password reset", "Reset your Wivvus password", func() error {
 			return SendPasswordReset(to, "https://example.com/reset")
@@ -234,5 +234,64 @@ func TestSendVerificationBody(t *testing.T) {
 	}
 	if !strings.Contains(body, "\n\nhttps://example.com/verify\n\n") {
 		t.Errorf("body doesn't contain the link: %q", body)
+	}
+}
+
+func TestReminderBodies(t *testing.T) {
+	start := time.Date(2026, 5, 3, 9, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name, want string
+		send       func() error
+	}{
+		{"run reminder", `Hi Zoë,
+
+This is a reminder that you're signed up for "Sunday 10k", which starts at Sunday 3 May 2026 at 09:00 UTC.
+
+View the event: https://example.com/run/1
+
+See you on the run!`, func() error {
+			return SendEventReminder("zoe@example.com", "Zoë", "run", "Sunday 10k", start, "https://example.com/run/1")
+		}},
+		{"ride reminder", `Hi Zoë,
+
+This is a reminder that you're signed up for "Hill loop", which starts at Sunday 3 May 2026 at 09:00 UTC.
+
+View the event: https://example.com/ride/2
+
+See you on the ride!`, func() error {
+			return SendEventReminder("zoe@example.com", "Zoë", "ride", "Hill loop", start, "https://example.com/ride/2")
+		}},
+		{"run rating", `Hi Zoë,
+
+We hope you enjoyed André's Sunday 10k run! How did it go?
+
+Leave a rating and optional comment here:
+https://example.com/run/1/review
+
+Your feedback helps other runners find great events.`, func() error {
+			return SendRatingReminder("zoe@example.com", "Zoë", "run", "Sunday 10k", "André", "https://example.com/run/1/review")
+		}},
+		{"ride rating", `Hi Zoë,
+
+We hope you enjoyed the Hill loop ride! How did it go?
+
+Leave a rating and optional comment here:
+https://example.com/ride/2/review
+
+Your feedback helps other riders find great events.`, func() error {
+			return SendRatingReminder("zoe@example.com", "Zoë", "ride", "Hill loop", "", "https://example.com/ride/2/review")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			received := receiveOne(t)
+			if err := tt.send(); err != nil {
+				t.Fatal(err)
+			}
+			_, body, _ := strings.Cut(string(<-received), "\n\n")
+			if got := strings.TrimSpace(body); got != tt.want {
+				t.Errorf("body = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
