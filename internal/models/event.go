@@ -84,16 +84,18 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 type EventRepo struct {
 }
 
-func (e *EventRepo) FindByID(id string) *Event {
+// FindByID returns gorm.ErrRecordNotFound if the ID is invalid or the event
+// doesn't exist. Any other error means that the lookup itself failed.
+func (e *EventRepo) FindByID(id string) (*Event, error) {
 	eventID, err := parseID(id)
 	if err != nil {
-		return nil
+		return nil, gorm.ErrRecordNotFound
 	}
 	event := &Event{}
-	if result := db.First(event, "id = ?", eventID); result.Error != nil {
-		return nil
+	if err := db.First(event, "id = ?", eventID).Error; err != nil {
+		return nil, err
 	}
-	return event
+	return event, nil
 }
 
 // CreateRun saves a new run with its options, and marks its creator as
@@ -161,23 +163,23 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 	return q
 }
 
-func (e *EventRepo) All(f Filters) Events {
+func (e *EventRepo) All(f Filters) (Events, error) {
 	events := Events{}
-	applyFilters(db, f).Find(&events)
-	return events
+	err := applyFilters(db, f).Find(&events).Error
+	return events, err
 }
 
 type BoundingBox struct {
 	LatMin, LatMax, LngMin, LngMax float64
 }
 
-func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) Events {
+func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) (Events, error) {
 	events := Events{}
 	q := applyFilters(db, f)
-	q.Where("lat BETWEEN ? AND ? AND long BETWEEN ? AND ?",
+	err := q.Where("lat BETWEEN ? AND ? AND long BETWEEN ? AND ?",
 		b.LatMin, b.LatMax, b.LngMin, b.LngMax,
-	).Find(&events)
-	return events
+	).Find(&events).Error
+	return events, err
 }
 
 // ValidateEvent checks the event's details and trims its name.

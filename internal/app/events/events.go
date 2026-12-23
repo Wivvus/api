@@ -68,11 +68,8 @@ func create(ctx *gin.Context) {
 }
 
 func get(ctx *gin.Context) {
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
+	event := middleware.FindEvent(ctx)
 	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 	ctx.JSON(http.StatusOK, event.ToAPI())
@@ -80,12 +77,9 @@ func get(ctx *gin.Context) {
 
 func update(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
 
-	er := models.EventRepo{}
-	existing := er.FindByID(id)
+	existing := middleware.FindEvent(ctx)
 	if existing == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 	if existing.CreatorUserID != user.ID {
@@ -119,6 +113,7 @@ func update(ctx *gin.Context) {
 
 	body.Event.Model = existing.Model
 	body.Event.CreatorUserID = existing.CreatorUserID
+	er := models.EventRepo{}
 	if err := er.UpdateRun(&body.Event, body.Options); errors.Is(err, gorm.ErrRecordNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
@@ -133,12 +128,9 @@ func update(ctx *gin.Context) {
 
 func delete(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
 
-	er := models.EventRepo{}
-	existing := er.FindByID(id)
+	existing := middleware.FindEvent(ctx)
 	if existing == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 	if existing.CreatorUserID != user.ID {
@@ -150,7 +142,8 @@ func delete(ctx *gin.Context) {
 		return
 	}
 
-	if err := er.DeleteByID(id); err != nil {
+	er := models.EventRepo{}
+	if err := er.DeleteByID(ctx.Param("id")); err != nil {
 		log.Printf("failed to delete event %d: %v", existing.ID, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete run"})
 		return
@@ -160,11 +153,8 @@ func delete(ctx *gin.Context) {
 
 func attendees(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
+	event := middleware.FindEvent(ctx)
 	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 	ar := models.AttendanceRepo{}
@@ -177,11 +167,8 @@ func attendees(ctx *gin.Context) {
 
 func attend(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
+	event := middleware.FindEvent(ctx)
 	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 	if !event.StartTime.IsZero() && event.StartTime.Before(time.Now()) {
@@ -205,11 +192,8 @@ func attend(ctx *gin.Context) {
 
 func drop(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
+	event := middleware.FindEvent(ctx)
 	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 	if !event.StartTime.IsZero() && event.StartTime.Before(time.Now()) {
@@ -254,11 +238,19 @@ func list(ctx *gin.Context) {
 	lngMin, errC := strconv.ParseFloat(ctx.Query("lng_min"), 64)
 	lngMax, errD := strconv.ParseFloat(ctx.Query("lng_max"), 64)
 
+	var events models.Events
+	var err error
 	if errA == nil && errB == nil && errC == nil && errD == nil {
 		bbox := models.BoundingBox{LatMin: latMin, LatMax: latMax, LngMin: lngMin, LngMax: lngMax}
-		ctx.JSON(http.StatusOK, er.AllInBounds(bbox, f).ToAPI())
+		events, err = er.AllInBounds(bbox, f)
+	} else {
+		events, err = er.All(f)
+	}
+	if err != nil {
+		log.Printf("failed to list runs: %v", err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load runs"})
 		return
 	}
 
-	ctx.JSON(http.StatusOK, er.All(f).ToAPI())
+	ctx.JSON(http.StatusOK, events.ToAPI())
 }

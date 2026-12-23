@@ -17,12 +17,9 @@ func ConfigureRouter(r *gin.Engine) {
 
 func rate(c *gin.Context) {
 	user := c.MustGet("user").(*models.User)
-	id := c.Param("id")
 
-	er := models.EventRepo{}
-	event := er.FindByID(id)
+	event := middleware.FindEvent(c)
 	if event == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 
@@ -71,12 +68,8 @@ func rate(c *gin.Context) {
 }
 
 func getRatings(c *gin.Context) {
-	id := c.Param("id")
-
-	er := models.EventRepo{}
-	event := er.FindByID(id)
+	event := middleware.FindEvent(c)
 	if event == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	}
 
