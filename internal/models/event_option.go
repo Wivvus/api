@@ -26,35 +26,58 @@ func (r *EventOptionRepo) ForEvent(eventID uint) []*EventOptionAPI {
 	return result
 }
 
-func (r *EventOptionRepo) ReplaceForEvent(eventID uint, texts []string) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		return replaceOptions(tx, eventID, texts)
-	})
-}
-
 func replaceOptions(tx *gorm.DB, eventID uint, texts []string) error {
-	if err := tx.Delete(&EventOption{}, "event_id = ?", eventID).Error; err != nil {
+	var existing []*EventOption
+	if err := tx.Where("event_id = ?", eventID).Order("sort_order, id").Find(&existing).Error; err != nil {
 		return err
 	}
+	options, removedIDs := matchOptions(existing, eventID, texts)
+	if len(removedIDs) > 0 {
+		if err := tx.Delete(&EventOption{}, removedIDs).Error; err != nil {
+			return err
+		}
+	}
 	var firstID *uint
+	for _, opt := range options {
+		if err := tx.Save(opt).Error; err != nil {
+			return err
+		}
+		if firstID == nil {
+			firstID = &opt.ID
+		}
+	}
+	// Remap attendances whose option was deleted to the first remaining option (or NULL if none).
+	// Attendances with no option chosen are left alone.
+	return tx.Model(&Attendance{}).
+		Where("event_id = ? AND event_option_id IS NOT NULL", eventID).
+		Where("event_option_id NOT IN (?)", tx.Model(&EventOption{}).Select("id").Where("event_id = ?", eventID)).
+		Update("event_option_id", firstID).Error
+}
+
+// matchOptions returns the options an event should have for texts, in order, and the IDs of
+// existing options no longer wanted. An existing option is reused when its text matches
+// exactly, so it keeps its ID; repeated texts are matched one for one. New options have no ID.
+func matchOptions(existing []*EventOption, eventID uint, texts []string) (options []*EventOption, removedIDs []uint) {
+	byText := map[string][]*EventOption{}
+	for _, opt := range existing {
+		byText[opt.Text] = append(byText[opt.Text], opt)
+	}
 	for i, text := range texts {
 		if text == "" {
 			continue
 		}
-		opt := &EventOption{EventID: eventID, Text: text, SortOrder: i}
-		if err := tx.Create(opt).Error; err != nil {
-			return err
+		opt := &EventOption{EventID: eventID, Text: text}
+		if matches := byText[text]; len(matches) > 0 {
+			opt = matches[0]
+			byText[text] = matches[1:]
 		}
-		if firstID == nil {
-			id := opt.ID
-			firstID = &id
+		opt.SortOrder = i
+		options = append(options, opt)
+	}
+	for _, unused := range byText {
+		for _, opt := range unused {
+			removedIDs = append(removedIDs, opt.ID)
 		}
 	}
-	// Remap attendances whose option was deleted to the first remaining option (or NULL if none).
-	if err := tx.Model(&Attendance{}).
-		Where("event_id = ?", eventID).
-		Update("event_option_id", firstID).Error; err != nil {
-		return err
-	}
-	return nil
+	return options, removedIDs
 }

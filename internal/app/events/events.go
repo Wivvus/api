@@ -89,20 +89,10 @@ func create(ctx *gin.Context, sport string) {
 	body.Event.CreatorUserID = user.ID
 
 	er := models.EventRepo{}
-	if sport == models.SportRide {
-		if err := er.CreateRide(&body.Event, body.Ride, body.Options); err != nil {
-			log.Printf("failed to create ride for user %d: %v", user.ID, err)
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save ride"})
-			return
-		}
-	} else {
-		er.CreateOrUpdate(&body.Event)
-
-		or := models.EventOptionRepo{}
-		or.ReplaceForEvent(body.Event.ID, body.Options)
-
-		ar := models.AttendanceRepo{}
-		ar.Attend(body.Event.ID, user.ID, nil)
+	if err := er.Create(&body.Event, body.Ride, body.Options); err != nil {
+		log.Printf("failed to create %s for user %d: %v", sport, user.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + sport})
+		return
 	}
 	metrics.EventCreated(user.ID, body.Event.ID, sport)
 
@@ -138,17 +128,13 @@ func update(ctx *gin.Context) {
 	body.Event.CreatorUserID = existing.CreatorUserID
 
 	er := models.EventRepo{}
-	if existing.Sport == models.SportRide {
-		if err := er.UpdateRide(&body.Event, body.Ride, body.Options); err != nil {
-			log.Printf("failed to update ride %d: %v", existing.ID, err)
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save ride"})
-			return
-		}
-	} else {
-		er.CreateOrUpdate(&body.Event)
-
-		or := models.EventOptionRepo{}
-		or.ReplaceForEvent(body.Event.ID, body.Options)
+	if err := er.Update(&body.Event, body.Ride, body.Options); errors.Is(err, gorm.ErrRecordNotFound) {
+		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return
+	} else if err != nil {
+		log.Printf("failed to update %s %d: %v", existing.Sport, existing.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + existing.Sport})
+		return
 	}
 
 	ctx.JSON(http.StatusOK, body.Event.ToAPI())

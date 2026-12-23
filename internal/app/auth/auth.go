@@ -44,8 +44,14 @@ func register(c *gin.Context) {
 		return
 	}
 
+	name, err := models.ValidateUserName(body.Name)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	vr := &models.VerificationRepo{}
-	token, err := vr.Create(body.Email, body.Name)
+	token, err := vr.Create(body.Email, name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create verification token"})
 		return
@@ -54,7 +60,7 @@ func register(c *gin.Context) {
 	appURL := os.Getenv("APP_URL")
 	link := fmt.Sprintf("%s/set-password?token=%s", appURL, token.Token)
 
-	if err := email.SendVerification(body.Email, body.Name, link); err != nil {
+	if err := email.SendVerification(body.Email, link); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send verification email"})
 		return
 	}

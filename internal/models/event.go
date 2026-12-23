@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -136,22 +137,18 @@ func (e *EventRepo) FindByID(id string) *Event {
 	return event
 }
 
-func (e *EventRepo) CreateOrUpdate(event *Event) error {
-	if db.Model(event).Updates(event).RowsAffected == 0 {
-		return db.Create(event).Error
-	}
-	return nil
-}
-
-// CreateRide saves a new ride with its details and options, and marks its
-// creator as attending. Either everything is saved or nothing is.
-func (e *EventRepo) CreateRide(event *Event, ride *RideDetails, options []string) error {
+// Create saves a new event with its options, and marks its creator as
+// attending. ride is only used for rides; pass nil for runs. Either everything
+// is saved or nothing is.
+func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(event).Error; err != nil {
 			return err
 		}
-		if err := saveRideDetails(tx, event.ID, ride); err != nil {
-			return err
+		if event.Sport == SportRide {
+			if err := saveRideDetails(tx, event.ID, ride); err != nil {
+				return err
+			}
 		}
 		if err := replaceOptions(tx, event.ID, options); err != nil {
 			return err
@@ -160,13 +157,17 @@ func (e *EventRepo) CreateRide(event *Event, ride *RideDetails, options []string
 	})
 }
 
-// UpdateRide saves changes to an existing ride, its details and its options.
-// Either everything is saved or nothing is.
-func (e *EventRepo) UpdateRide(event *Event, ride *RideDetails, options []string) error {
+// Update saves changes to an existing event and its options, and refreshes
+// event with the values as stored, which can differ slightly (e.g. in timestamp
+// precision). ride is only used for rides; pass nil for runs. Either everything
+// is saved or nothing is. It returns gorm.ErrRecordNotFound if the event no
+// longer exists.
+func (e *EventRepo) Update(event *Event, ride *RideDetails, options []string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		// Columns are listed because GORM otherwise skips zero values.
 		result := tx.Model(event).
-			Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "Lat", "Long").
+			Clauses(clause.Returning{}).
+			Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
 			Updates(event)
 		if result.Error != nil {
 			return result.Error
@@ -174,8 +175,10 @@ func (e *EventRepo) UpdateRide(event *Event, ride *RideDetails, options []string
 		if result.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		if err := saveRideDetails(tx, event.ID, ride); err != nil {
-			return err
+		if event.Sport == SportRide {
+			if err := saveRideDetails(tx, event.ID, ride); err != nil {
+				return err
+			}
 		}
 		return replaceOptions(tx, event.ID, options)
 	})
@@ -252,11 +255,14 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) Events {
 }
 
 // ValidateEvent validates the fields shared by all sports plus those specific to
-// the event's sport. ride is only used for rides; pass nil for runs.
+// the event's sport, and trims the event's name. ride is only used for rides;
+// pass nil for runs.
 func ValidateEvent(e *Event, ride *RideDetails) error {
-	if e.Name == "" {
-		return fmt.Errorf("event name is required")
+	name, err := cleanName("event name", e.Name)
+	if err != nil {
+		return err
 	}
+	e.Name = name
 	if e.Location.Lat == 0 && e.Location.Long == 0 {
 		return fmt.Errorf("location is required")
 	}
