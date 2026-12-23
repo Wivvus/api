@@ -10,21 +10,17 @@ import (
 )
 
 func ConfigureRouter(r *gin.Engine) {
-	r.POST("/run/:id/rate", middleware.AuthRequired(), rate)
-	r.GET("/run/:id/ratings", getRatings)
+	for _, sport := range []string{models.SportRun, models.SportRide} {
+		event := middleware.EventRequired(sport)
+		r.POST("/"+sport+"/:id/rate", middleware.AuthRequired(), event, rate)
+		r.GET("/"+sport+"/:id/ratings", event, getRatings)
+	}
 	r.GET("/user/:id/ratings", getCreatorRatings)
 }
 
 func rate(c *gin.Context) {
 	user := c.MustGet("user").(*models.User)
-	id := c.Param("id")
-
-	er := models.EventRepo{}
-	event := er.FindByID(id)
-	if event == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
+	event := c.MustGet("event").(*models.Event)
 
 	if event.CreatorUserID == user.ID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "you cannot rate your own event"})
@@ -71,14 +67,7 @@ func rate(c *gin.Context) {
 }
 
 func getRatings(c *gin.Context) {
-	id := c.Param("id")
-
-	er := models.EventRepo{}
-	event := er.FindByID(id)
-	if event == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
+	event := c.MustGet("event").(*models.Event)
 
 	rr := models.RatingRepo{}
 	c.JSON(http.StatusOK, gin.H{

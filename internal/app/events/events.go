@@ -1,6 +1,8 @@
 package events
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,53 +15,96 @@ import (
 )
 
 func ConfigureRouter(r *gin.Engine) {
-	r.POST("/run", middleware.AuthRequired(), create)
-	r.GET("/runs", list)
-	r.GET("/run/:id", get)
-	r.PUT("/run/:id", middleware.AuthRequired(), update)
-	r.DELETE("/run/:id", middleware.AuthRequired(), delete)
-	r.GET("/run/:id/attendees", middleware.AuthRequired(), attendees)
-	r.POST("/run/:id/attend", middleware.AuthRequired(), attend)
-	r.DELETE("/run/:id/attend", middleware.AuthRequired(), drop)
+	for _, sport := range []string{models.SportRun, models.SportRide} {
+		path := "/" + sport
+		event := middleware.EventRequired(sport)
+		r.POST(path, middleware.AuthRequired(), func(ctx *gin.Context) { create(ctx, sport) })
+		r.GET(path+"/:id", event, get)
+		r.PUT(path+"/:id", middleware.AuthRequired(), event, update)
+		r.DELETE(path+"/:id", middleware.AuthRequired(), event, delete)
+		r.GET(path+"/:id/attendees", middleware.AuthRequired(), event, attendees)
+		r.POST(path+"/:id/attend", middleware.AuthRequired(), event, attend)
+		r.DELETE(path+"/:id/attend", middleware.AuthRequired(), event, drop)
+	}
+	r.GET("/runs", func(ctx *gin.Context) { list(ctx, models.SportRun) })
+	r.GET("/rides", func(ctx *gin.Context) { list(ctx, models.SportRide) })
+	r.GET("/events", listAll)
 }
 
-func create(ctx *gin.Context) {
-	user := ctx.MustGet("user").(*models.User)
+type eventBody struct {
+	models.Event
+	Ride           *models.RideDetails `json:"ride"` // rides only
+	Options        []string            `json:"options"`
+	StartTimeLocal string              `json:"start_time_local"`
+}
 
-	var body struct {
-		models.Event
-		Options        []string `json:"options"`
-		StartTimeLocal string   `json:"start_time_local"`
-	}
-	if err := ctx.ShouldBindJSON(&body); err != nil {
+// bindEvent reads and validates an event of the given sport from the request.
+// If it returns nil, an error response has already been sent.
+func bindEvent(ctx *gin.Context, sport string) *eventBody {
+	body := &eventBody{}
+	if err := ctx.ShouldBindJSON(body); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+		return nil
 	}
 
 	if err := body.Event.ResolveTime(body.StartTimeLocal); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+		return nil
 	}
 
-	// Always create a new event: a client-supplied ID would update an existing one.
+	// Never trust a client-supplied ID: it could refer to someone else's event.
 	body.Event.Model = gorm.Model{}
-	body.Event.Sport = models.SportRun
-	if err := models.ValidateEvent(&body.Event, nil); err != nil {
+	body.Event.Sport = sport
+	if sport == models.SportRide {
+		// Pace only applies to runs.
+		body.Event.PaceMinKm = 0
+		body.Event.AllPaces = false
+	} else {
+		body.Ride = nil
+	}
+	if err := models.ValidateEvent(&body.Event, body.Ride); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return nil
+	}
+	return body
+}
+
+// rejectPast sends an error response and returns true if the event has already
+// taken place.
+func rejectPast(ctx *gin.Context, event *models.Event) bool {
+	if event.StartTime.IsZero() || !event.StartTime.Before(time.Now()) {
+		return false
+	}
+	ctx.JSON(http.StatusForbidden, gin.H{"error": "this " + event.Sport + " has already taken place"})
+	return true
+}
+
+func create(ctx *gin.Context, sport string) {
+	user := ctx.MustGet("user").(*models.User)
+
+	body := bindEvent(ctx, sport)
+	if body == nil {
 		return
 	}
-
 	body.Event.CreatorUserID = user.ID
 
 	er := models.EventRepo{}
-	er.CreateOrUpdate(&body.Event)
+	if sport == models.SportRide {
+		if err := er.CreateRide(&body.Event, body.Ride, body.Options); err != nil {
+			log.Printf("failed to create ride for user %d: %v", user.ID, err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save ride"})
+			return
+		}
+	} else {
+		er.CreateOrUpdate(&body.Event)
 
-	or := models.EventOptionRepo{}
-	or.ReplaceForEvent(body.Event.ID, body.Options)
+		or := models.EventOptionRepo{}
+		or.ReplaceForEvent(body.Event.ID, body.Options)
 
-	ar := models.AttendanceRepo{}
-	ar.Attend(body.Event.ID, user.ID, nil)
-	metrics.EventCreated(user.ID, body.Event.ID)
+		ar := models.AttendanceRepo{}
+		ar.Attend(body.Event.ID, user.ID, nil)
+	}
+	metrics.EventCreated(user.ID, body.Event.ID, sport)
 
 	ctx.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -69,98 +114,70 @@ func create(ctx *gin.Context) {
 }
 
 func get(ctx *gin.Context) {
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
-	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
+	event := ctx.MustGet("event").(*models.Event)
 	ctx.JSON(http.StatusOK, event.ToAPI())
 }
 
 func update(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
+	existing := ctx.MustGet("event").(*models.Event)
 
-	er := models.EventRepo{}
-	existing := er.FindByID(id)
-	if existing == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
 	if existing.CreatorUserID != user.ID {
 		ctx.JSON(http.StatusForbidden, gin.H{"error": "not the event creator"})
 		return
 	}
-	if !existing.StartTime.IsZero() && existing.StartTime.Before(time.Now()) {
-		ctx.JSON(http.StatusForbidden, gin.H{"error": "this run has already taken place"})
+	if rejectPast(ctx, existing) {
 		return
 	}
 
-	var body struct {
-		models.Event
-		Options        []string `json:"options"`
-		StartTimeLocal string   `json:"start_time_local"`
-	}
-	if err := ctx.ShouldBindJSON(&body); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	body := bindEvent(ctx, existing.Sport)
+	if body == nil {
 		return
 	}
-
-	if err := body.Event.ResolveTime(body.StartTimeLocal); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
-	body.Event.Sport = existing.Sport
-	if err := models.ValidateEvent(&body.Event, nil); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
 	body.Event.Model = existing.Model
 	body.Event.CreatorUserID = existing.CreatorUserID
-	er.CreateOrUpdate(&body.Event)
 
-	or := models.EventOptionRepo{}
-	or.ReplaceForEvent(body.Event.ID, body.Options)
+	er := models.EventRepo{}
+	if existing.Sport == models.SportRide {
+		if err := er.UpdateRide(&body.Event, body.Ride, body.Options); err != nil {
+			log.Printf("failed to update ride %d: %v", existing.ID, err)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save ride"})
+			return
+		}
+	} else {
+		er.CreateOrUpdate(&body.Event)
+
+		or := models.EventOptionRepo{}
+		or.ReplaceForEvent(body.Event.ID, body.Options)
+	}
 
 	ctx.JSON(http.StatusOK, body.Event.ToAPI())
 }
 
 func delete(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
+	existing := ctx.MustGet("event").(*models.Event)
 
-	er := models.EventRepo{}
-	existing := er.FindByID(id)
-	if existing == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
 	if existing.CreatorUserID != user.ID {
 		ctx.JSON(http.StatusForbidden, gin.H{"error": "not the event creator"})
 		return
 	}
-	if !existing.StartTime.IsZero() && existing.StartTime.Before(time.Now()) {
-		ctx.JSON(http.StatusForbidden, gin.H{"error": "this run has already taken place"})
+	if rejectPast(ctx, existing) {
 		return
 	}
 
-	er.DeleteByID(id)
+	er := models.EventRepo{}
+	if err := er.DeleteByID(strconv.FormatUint(uint64(existing.ID), 10)); err != nil {
+		log.Printf("failed to delete event %d: %v", existing.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete " + existing.Sport})
+		return
+	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func attendees(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
-	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
+	event := ctx.MustGet("event").(*models.Event)
 	ar := models.AttendanceRepo{}
 	ctx.JSON(http.StatusOK, models.AttendeesResponse{
 		Attendees:   ar.AttendeesForEvent(event.ID),
@@ -171,15 +188,8 @@ func attendees(ctx *gin.Context) {
 
 func attend(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
-	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
-	if !event.StartTime.IsZero() && event.StartTime.Before(time.Now()) {
-		ctx.JSON(http.StatusForbidden, gin.H{"error": "this run has already taken place"})
+	event := ctx.MustGet("event").(*models.Event)
+	if rejectPast(ctx, event) {
 		return
 	}
 
@@ -189,24 +199,22 @@ func attend(ctx *gin.Context) {
 	ctx.ShouldBindJSON(&body)
 
 	ar := models.AttendanceRepo{}
+	// Attending again only changes the chosen option.
+	alreadyAttending := ar.IsAttending(event.ID, user.ID)
 	if err := ar.Attend(event.ID, user.ID, body.OptionID); err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	if !alreadyAttending {
+		metrics.EventAttended(user.ID, event.ID, event.Sport)
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func drop(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
-	id := ctx.Param("id")
-	er := models.EventRepo{}
-	event := er.FindByID(id)
-	if event == nil {
-		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
-		return
-	}
-	if !event.StartTime.IsZero() && event.StartTime.Before(time.Now()) {
-		ctx.JSON(http.StatusForbidden, gin.H{"error": "this run has already taken place"})
+	event := ctx.MustGet("event").(*models.Event)
+	if rejectPast(ctx, event) {
 		return
 	}
 	ar := models.AttendanceRepo{}
@@ -217,13 +225,29 @@ func drop(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
 }
 
-func parseFilters(ctx *gin.Context) models.Filters {
-	f := models.Filters{}
-	if v, err := strconv.ParseFloat(ctx.Query("min_pace"), 64); err == nil {
-		f.MinPace = v
+// parseFilters reads the listing filters that apply to the given sport, or to
+// all sports if it is empty. Filters for another sport are ignored.
+func parseFilters(ctx *gin.Context, sport string) (models.Filters, error) {
+	f := models.Filters{Sport: sport}
+	if sport != models.SportRide {
+		if v, err := strconv.ParseFloat(ctx.Query("min_pace"), 64); err == nil {
+			f.MinPace = v
+		}
+		if v, err := strconv.ParseFloat(ctx.Query("max_pace"), 64); err == nil {
+			f.MaxPace = v
+		}
 	}
-	if v, err := strconv.ParseFloat(ctx.Query("max_pace"), 64); err == nil {
-		f.MaxPace = v
+	if sport != models.SportRun {
+		if v, err := strconv.ParseFloat(ctx.Query("min_speed"), 64); err == nil {
+			f.MinSpeed = v
+		}
+		if v, err := strconv.ParseFloat(ctx.Query("max_speed"), 64); err == nil {
+			f.MaxSpeed = v
+		}
+		f.RideType = ctx.Query("ride_type")
+		if f.RideType != "" && !models.IsRideType(f.RideType) {
+			return f, errors.New("ride_type must be one of road, gravel, mtb, social, commute")
+		}
 	}
 	if v, err := strconv.ParseFloat(ctx.Query("min_length"), 64); err == nil {
 		f.MinLength = v
@@ -234,12 +258,29 @@ func parseFilters(ctx *gin.Context) models.Filters {
 	if v, err := time.Parse("2006-01-02", ctx.Query("date_from")); err == nil {
 		f.DateFrom = &v
 	}
-	return f
+	return f, nil
 }
 
-func list(ctx *gin.Context) {
+// listAll lists every sport, or the one given in the sport query parameter.
+func listAll(ctx *gin.Context) {
+	switch sport := ctx.Query("sport"); sport {
+	case "", "all":
+		list(ctx, "")
+	case models.SportRun, models.SportRide:
+		list(ctx, sport)
+	default:
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "sport must be one of all, run, ride"})
+	}
+}
+
+// list lists upcoming events of the given sport, or of all sports if it is empty.
+func list(ctx *gin.Context, sport string) {
 	er := models.EventRepo{}
-	f := parseFilters(ctx)
+	f, err := parseFilters(ctx, sport)
+	if err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	latMin, errA := strconv.ParseFloat(ctx.Query("lat_min"), 64)
 	latMax, errB := strconv.ParseFloat(ctx.Query("lat_max"), 64)

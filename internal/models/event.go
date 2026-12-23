@@ -17,8 +17,17 @@ type Events []*Event
 func (e Events) ToAPI() []*EventAPIDecorator {
 	ret := []*EventAPIDecorator{}
 
+	rideIDs := []uint{}
 	for _, ev := range e {
-		ret = append(ret, ev.ToAPI())
+		if ev.Sport == SportRide {
+			rideIDs = append(rideIDs, ev.ID)
+		}
+	}
+	rdr := &RideDetailsRepo{}
+	rides := rdr.ForEvents(rideIDs)
+
+	for _, ev := range e {
+		ret = append(ret, ev.toAPI(rides[ev.ID]))
 	}
 	return ret
 }
@@ -60,6 +69,15 @@ type EventAPIDecorator struct {
 }
 
 func (e *Event) ToAPI() *EventAPIDecorator {
+	var ride *RideDetails
+	if e.Sport == SportRide {
+		rdr := &RideDetailsRepo{}
+		ride = rdr.ForEvent(e.ID)
+	}
+	return e.toAPI(ride)
+}
+
+func (e *Event) toAPI(ride *RideDetails) *EventAPIDecorator {
 	ar := &AttendanceRepo{}
 	rr := &RatingRepo{}
 	ur := &UserRepo{}
@@ -85,11 +103,6 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 		AttendeeCount:    ar.CountForEvent(e.ID),
 		CreatorRating:    rr.AverageForCreator(e.CreatorUserID),
 		Options:          or.ForEvent(e.ID),
-	}
-	var ride *RideDetails
-	if e.Sport == SportRide {
-		rdr := &RideDetailsRepo{}
-		ride = rdr.ForEvent(e.ID)
 	}
 	ret.setSportFields(e, ride)
 	return ret
@@ -130,11 +143,55 @@ func (e *EventRepo) CreateOrUpdate(event *Event) error {
 	return nil
 }
 
+// CreateRide saves a new ride with its details and options, and marks its
+// creator as attending. Either everything is saved or nothing is.
+func (e *EventRepo) CreateRide(event *Event, ride *RideDetails, options []string) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(event).Error; err != nil {
+			return err
+		}
+		if err := saveRideDetails(tx, event.ID, ride); err != nil {
+			return err
+		}
+		if err := replaceOptions(tx, event.ID, options); err != nil {
+			return err
+		}
+		return attend(tx, event.ID, event.CreatorUserID, nil)
+	})
+}
+
+// UpdateRide saves changes to an existing ride, its details and its options.
+// Either everything is saved or nothing is.
+func (e *EventRepo) UpdateRide(event *Event, ride *RideDetails, options []string) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		// Columns are listed because GORM otherwise skips zero values.
+		result := tx.Model(event).
+			Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "Lat", "Long").
+			Updates(event)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		if err := saveRideDetails(tx, event.ID, ride); err != nil {
+			return err
+		}
+		return replaceOptions(tx, event.ID, options)
+	})
+}
+
+// Filters narrows an event listing. The pace filters only affect runs, and the
+// speed and ride type filters only affect rides.
 type Filters struct {
+	Sport     string // empty for all sports
 	MinLength float64
 	MaxLength float64
 	MinPace   float64
 	MaxPace   float64
+	MinSpeed  float64
+	MaxSpeed  float64
+	RideType  string
 	DateFrom  *time.Time
 }
 
@@ -145,6 +202,9 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 		start = *f.DateFrom
 	}
 	q = q.Where("start_time >= ?", start)
+	if f.Sport != "" {
+		q = q.Where("sport = ?", f.Sport)
+	}
 	if f.MinLength > 0 {
 		q = q.Where("distance_km >= ?", f.MinLength)
 	}
@@ -152,10 +212,22 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 		q = q.Where("distance_km <= ?", f.MaxLength)
 	}
 	if f.MinPace > 0 {
-		q = q.Where("all_paces = true OR pace_min_km >= ?", f.MinPace)
+		q = q.Where("sport <> ? OR all_paces = true OR pace_min_km >= ?", SportRun, f.MinPace)
 	}
 	if f.MaxPace > 0 {
-		q = q.Where("all_paces = true OR pace_min_km <= ?", f.MaxPace)
+		q = q.Where("sport <> ? OR all_paces = true OR pace_min_km <= ?", SportRun, f.MaxPace)
+	}
+	if f.MinSpeed > 0 || f.MaxSpeed > 0 || f.RideType != "" {
+		q = q.Joins("LEFT JOIN ride_details ON ride_details.event_id = events.id")
+	}
+	if f.MinSpeed > 0 {
+		q = q.Where("sport <> ? OR all_speeds = true OR avg_speed_kmh >= ?", SportRide, f.MinSpeed)
+	}
+	if f.MaxSpeed > 0 {
+		q = q.Where("sport <> ? OR all_speeds = true OR avg_speed_kmh <= ?", SportRide, f.MaxSpeed)
+	}
+	if f.RideType != "" {
+		q = q.Where("sport <> ? OR ride_type = ?", SportRide, f.RideType)
 	}
 	return q
 }

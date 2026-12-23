@@ -67,6 +67,8 @@ func TestValidateRideDetails(t *testing.T) {
 		{"too fast", RideDetails{RideType: "road", AvgSpeedKmh: 60.1}, true},
 		{"negative speed", RideDetails{RideType: "road", AvgSpeedKmh: -20}, true},
 		{"climb", RideDetails{RideType: "road", ElevationGainM: 1200}, false},
+		{"biggest climb", RideDetails{RideType: "road", ElevationGainM: 10000}, false},
+		{"climb too big", RideDetails{RideType: "road", ElevationGainM: 10001}, true},
 		{"negative climb", RideDetails{RideType: "road", ElevationGainM: -1}, true},
 		{"https route", RideDetails{RideType: "road", RouteURL: "https://www.strava.com/routes/123"}, false},
 		{"http route", RideDetails{RideType: "road", RouteURL: "http://ridewithgps.com/routes/123"}, false},

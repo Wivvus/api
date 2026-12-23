@@ -30,8 +30,12 @@ func UserRegistered(userID uint, email string) {
 	capture(userID, "user_registered", posthog.Properties{"email": email})
 }
 
-func EventCreated(userID uint, eventID uint) {
-	capture(userID, "event_created", posthog.Properties{"event_id": eventID})
+func EventCreated(userID uint, eventID uint, sport string) {
+	capture(userID, "event_created", posthog.Properties{"event_id": eventID, "sport": sport})
+}
+
+func EventAttended(userID uint, eventID uint, sport string) {
+	capture(userID, "event_attended", posthog.Properties{"event_id": eventID, "sport": sport})
 }
 
 func capture(userID uint, event string, props posthog.Properties) {
