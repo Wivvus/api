@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Events []*Event
@@ -95,11 +96,18 @@ func (e *EventRepo) FindByID(id string) *Event {
 	return event
 }
 
-func (e *EventRepo) CreateOrUpdate(event *Event) error {
-	if db.Model(event).Updates(event).RowsAffected == 0 {
-		return db.Create(event).Error
-	}
-	return nil
+func (e *EventRepo) Create(event *Event) error {
+	return db.Create(event).Error
+}
+
+// UpdateRun saves changes to an existing run and refreshes event with the
+// values as stored, which can differ slightly (e.g. in timestamp precision).
+func (e *EventRepo) UpdateRun(event *Event) error {
+	// Columns are listed because GORM otherwise skips zero values.
+	return db.Model(event).
+		Clauses(clause.Returning{}).
+		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
+		Updates(event).Error
 }
 
 type Filters struct {

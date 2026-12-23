@@ -51,7 +51,7 @@ func create(ctx *gin.Context) {
 	body.Event.CreatorUserID = user.ID
 
 	er := models.EventRepo{}
-	er.CreateOrUpdate(&body.Event)
+	er.Create(&body.Event)
 
 	or := models.EventOptionRepo{}
 	or.ReplaceForEvent(body.Event.ID, body.Options)
@@ -119,7 +119,7 @@ func update(ctx *gin.Context) {
 
 	body.Event.Model = existing.Model
 	body.Event.CreatorUserID = existing.CreatorUserID
-	er.CreateOrUpdate(&body.Event)
+	er.UpdateRun(&body.Event)
 
 	or := models.EventOptionRepo{}
 	or.ReplaceForEvent(body.Event.ID, body.Options)
