@@ -96,6 +96,7 @@ On the **Environment Variables** screen, add the following. Mark sensitive value
 | `SMTP_FROM` | Your Gmail address | No |
 | `APP_URL` | Your frontend URL e.g. `https://wivvus.com` | No |
 | `ALLOWED_ORIGINS` | Your frontend URL e.g. `https://wivvus.com` | No |
+| `GEOCODER_URL` | Optional: looks up the addresses of runs and rides, e.g. `https://nominatim.openstreetmap.org`. See `CLAUDE.md` | No |
 
 ### Finding database connection details
 

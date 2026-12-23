@@ -61,6 +61,7 @@ type EventAPIDecorator struct {
 	AllPaces         *bool             `json:"all_paces,omitempty"`   // runs only
 	Ride             *RideDetailsAPI   `json:"ride,omitempty"`        // rides only
 	Location         Location          `json:"location"`
+	Address          *AddressAPI       `json:"address"`
 	CreatorID        uint              `json:"creator_id"`
 	CreatorName      string            `json:"creator_name"`
 	CreatorAvatarURL string            `json:"creator_avatar_url"`
@@ -83,6 +84,7 @@ func (e *Event) toAPI(ride *RideDetails) *EventAPIDecorator {
 	rr := &RatingRepo{}
 	ur := &UserRepo{}
 	or := &EventOptionRepo{}
+	pr := &PinAddressRepo{}
 	creator := ur.FindByID(fmt.Sprintf("%d", e.CreatorUserID))
 	creatorName := ""
 	creatorAvatarURL := ""
@@ -98,6 +100,7 @@ func (e *Event) toAPI(ride *RideDetails) *EventAPIDecorator {
 		Timezone:         e.TimeLocation().String(),
 		DistanceKm:       e.DistanceKm,
 		Location:         e.Location,
+		Address:          pr.ForLocation(e.Location),
 		CreatorID:        e.CreatorUserID,
 		CreatorName:      creatorName,
 		CreatorAvatarURL: creatorAvatarURL,

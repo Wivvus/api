@@ -52,6 +52,7 @@ func ConnectDB(dsn string) {
 	db.AutoMigrate(&Rating{})
 	db.AutoMigrate(&EventOption{})
 	db.AutoMigrate(&RideDetails{})
+	db.AutoMigrate(&PinAddress{})
 
 	BackfillEventTimezones()
 }

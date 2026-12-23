@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Wivvus/api/internal/app"
+	"github.com/Wivvus/api/internal/geocoder"
 	"github.com/Wivvus/api/internal/metrics"
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
@@ -78,6 +79,7 @@ func main() {
 	defer metrics.Close()
 
 	reminders.Start()
+	geocoder.Start()
 
 	app.ConfigureRouter(r)
 
