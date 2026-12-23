@@ -28,6 +28,7 @@ type Event struct {
 	AllPaces      bool      `json:"all_paces"`
 	Location      Location  `json:"location" gorm:"embedded"`
 	CreatorUserID uint      `json:"creator_id"`
+	Timezone      string    `json:"timezone"`
 }
 
 type EventAPIDecorator struct {
@@ -35,6 +36,7 @@ type EventAPIDecorator struct {
 	Name             string            `json:"name"`
 	Description      string            `json:"description"`
 	StartTime        time.Time         `json:"start_time"`
+	Timezone         string            `json:"timezone"`
 	DistanceKm       float64           `json:"distance_km"`
 	PaceMinKm        float64           `json:"pace_min_km"`
 	AllPaces         bool              `json:"all_paces"`
@@ -63,7 +65,8 @@ func (e *Event) ToAPI() *EventAPIDecorator {
 		ID:               e.ID,
 		Name:             e.Name,
 		Description:      e.Description,
-		StartTime:        e.StartTime,
+		StartTime:        e.LocalStartTime(),
+		Timezone:         e.TimeLocation().String(),
 		DistanceKm:       e.DistanceKm,
 		PaceMinKm:        e.PaceMinKm,
 		AllPaces:         e.AllPaces,

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	_ "time/tzdata" // embed IANA tz database so event timezones resolve on any host
 
 	"github.com/gin-gonic/gin"
 

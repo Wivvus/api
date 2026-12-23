@@ -29,7 +29,7 @@ func run() {
 	for _, event := range er.EventsInReminderWindow() {
 		eventURL := fmt.Sprintf("%s/run/%d", appURL, event.ID)
 		for _, user := range ar.AttendeesNeedingReminderForEvent(event.ID) {
-			if err := email.SendEventReminder(user.Email, user.Name, event.Name, event.StartTime, eventURL); err != nil {
+			if err := email.SendEventReminder(user.Email, user.Name, event.Name, event.LocalStartTime(), eventURL); err != nil {
 				log.Printf("failed to send reminder to %s for event %d: %v", user.Email, event.ID, err)
 				continue
 			}

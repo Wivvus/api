@@ -7,6 +7,7 @@ import (
 	"time"
 )
 
+// SendEventReminder emails a reminder; startTime should already be in the event's timezone.
 func SendEventReminder(toEmail, name, eventName string, startTime time.Time, eventURL string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
@@ -25,7 +26,7 @@ This is a reminder that you're signed up for "%s", which starts at %s.
 
 View the event: %s
 
-See you on the run!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04"), eventURL)
+See you on the run!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), eventURL)
 
 	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s", from, toEmail, subject, body)
 
