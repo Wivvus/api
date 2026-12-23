@@ -26,12 +26,6 @@ func (r *EventOptionRepo) ForEvent(eventID uint) []*EventOptionAPI {
 	return result
 }
 
-func (r *EventOptionRepo) ReplaceForEvent(eventID uint, texts []string) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		return replaceOptions(tx, eventID, texts)
-	})
-}
-
 func replaceOptions(tx *gorm.DB, eventID uint, texts []string) error {
 	var existing []*EventOption
 	if err := tx.Where("event_id = ?", eventID).Order("sort_order, id").Find(&existing).Error; err != nil {

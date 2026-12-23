@@ -96,18 +96,39 @@ func (e *EventRepo) FindByID(id string) *Event {
 	return event
 }
 
-func (e *EventRepo) Create(event *Event) error {
-	return db.Create(event).Error
+// CreateRun saves a new run with its options, and marks its creator as
+// attending. Either everything is saved or nothing is.
+func (e *EventRepo) CreateRun(event *Event, options []string) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(event).Error; err != nil {
+			return err
+		}
+		if err := replaceOptions(tx, event.ID, options); err != nil {
+			return err
+		}
+		return attend(tx, event.ID, event.CreatorUserID, nil)
+	})
 }
 
-// UpdateRun saves changes to an existing run and refreshes event with the
-// values as stored, which can differ slightly (e.g. in timestamp precision).
-func (e *EventRepo) UpdateRun(event *Event) error {
-	// Columns are listed because GORM otherwise skips zero values.
-	return db.Model(event).
-		Clauses(clause.Returning{}).
-		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
-		Updates(event).Error
+// UpdateRun saves changes to an existing run and its options, and refreshes
+// event with the values as stored, which can differ slightly (e.g. in timestamp
+// precision). Either everything is saved or nothing is. It returns
+// gorm.ErrRecordNotFound if the run no longer exists.
+func (e *EventRepo) UpdateRun(event *Event, options []string) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		// Columns are listed because GORM otherwise skips zero values.
+		result := tx.Model(event).
+			Clauses(clause.Returning{}).
+			Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
+			Updates(event)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return replaceOptions(tx, event.ID, options)
+	})
 }
 
 type Filters struct {

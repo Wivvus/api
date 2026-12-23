@@ -1,6 +1,8 @@
 package events
 
 import (
+	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -51,13 +53,11 @@ func create(ctx *gin.Context) {
 	body.Event.CreatorUserID = user.ID
 
 	er := models.EventRepo{}
-	er.Create(&body.Event)
-
-	or := models.EventOptionRepo{}
-	or.ReplaceForEvent(body.Event.ID, body.Options)
-
-	ar := models.AttendanceRepo{}
-	ar.Attend(body.Event.ID, user.ID, nil)
+	if err := er.CreateRun(&body.Event, body.Options); err != nil {
+		log.Printf("failed to create run for user %d: %v", user.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save run"})
+		return
+	}
 	metrics.EventCreated(user.ID, body.Event.ID)
 
 	ctx.JSON(http.StatusOK, gin.H{
@@ -119,10 +119,14 @@ func update(ctx *gin.Context) {
 
 	body.Event.Model = existing.Model
 	body.Event.CreatorUserID = existing.CreatorUserID
-	er.UpdateRun(&body.Event)
-
-	or := models.EventOptionRepo{}
-	or.ReplaceForEvent(body.Event.ID, body.Options)
+	if err := er.UpdateRun(&body.Event, body.Options); errors.Is(err, gorm.ErrRecordNotFound) {
+		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return
+	} else if err != nil {
+		log.Printf("failed to update run %d: %v", existing.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save run"})
+		return
+	}
 
 	ctx.JSON(http.StatusOK, body.Event.ToAPI())
 }

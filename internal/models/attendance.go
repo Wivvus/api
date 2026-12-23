@@ -1,6 +1,10 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"gorm.io/gorm"
+)
 
 type Attendance struct {
 	EventID            uint  `gorm:"primaryKey"`
@@ -25,15 +29,19 @@ type AttendeesResponse struct {
 type AttendanceRepo struct{}
 
 func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
+	return attend(db, eventID, userID, optionID)
+}
+
+func attend(tx *gorm.DB, eventID, userID uint, optionID *uint) error {
 	var event Event
-	db.First(&event, eventID)
+	tx.First(&event, eventID)
 	reminderSent := !event.StartTime.IsZero() && event.StartTime.Before(time.Now().Add(12*time.Hour))
 
 	var existing Attendance
-	result := db.Where("event_id = ? AND user_id = ?", eventID, userID).First(&existing)
+	result := tx.Where("event_id = ? AND user_id = ?", eventID, userID).First(&existing)
 	if result.Error != nil {
 		// Not found — create
-		return db.Create(&Attendance{
+		return tx.Create(&Attendance{
 			EventID:       eventID,
 			UserID:        userID,
 			EventOptionID: optionID,
@@ -41,7 +49,7 @@ func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
 		}).Error
 	}
 	// Found — update option
-	return db.Model(&existing).Update("event_option_id", optionID).Error
+	return tx.Model(&existing).Update("event_option_id", optionID).Error
 }
 
 func (a *AttendanceRepo) AttendeesNeedingReminderForEvent(eventID uint) []*User {
