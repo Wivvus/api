@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wivvus/api/internal/email"
 	"github.com/Wivvus/api/internal/metrics"
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
@@ -68,10 +67,7 @@ func register(c *gin.Context) {
 	appURL := os.Getenv("APP_URL")
 	link := fmt.Sprintf("%s/set-password?token=%s", appURL, token.Token)
 
-	if err := email.SendVerification(address, link); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send verification email"})
-		return
-	}
+	inBackground("sending a sign-up email", func() { sendVerification(address, link) })
 
 	c.JSON(http.StatusOK, gin.H{"message": "Check your email to continue"})
 }
@@ -292,28 +288,9 @@ func forgotPassword(c *gin.Context) {
 		return
 	}
 
-	// Respond in the same way whether or not there is an account, to avoid revealing which
-	ur := &models.UserRepo{}
-	user, err := ur.FindByEmailWithPassword(address)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
-		return
-	}
-
-	vr := &models.VerificationRepo{}
-	token, err := vr.Create(user.Email, user.Name)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create reset token"})
-		return
-	}
-
-	appURL := os.Getenv("APP_URL")
-	link := fmt.Sprintf("%s/set-password?token=%s&reset=true", appURL, token.Token)
-
-	if err := email.SendPasswordReset(user.Email, link); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send reset email"})
-		return
-	}
+	// Everything that depends on the account happens in the background, so that neither
+	// the response nor its timing reveals whether there is one.
+	inBackground("sending a password reset", func() { sendPasswordReset(address) })
 
 	c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
 }
