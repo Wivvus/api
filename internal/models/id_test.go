@@ -1,6 +1,11 @@
 package models
 
-import "testing"
+import (
+	"errors"
+	"testing"
+
+	"gorm.io/gorm"
+)
 
 func TestParseID(t *testing.T) {
 	if id, err := parseID("42"); err != nil || id != 42 {
@@ -16,8 +21,8 @@ func TestParseID(t *testing.T) {
 // db is nil here, so these panic if an unparsed ID ever reaches GORM.
 func TestFindByIDRejectsSQL(t *testing.T) {
 	const id = "id in (1,2)"
-	if e := (&EventRepo{}).FindByID(id); e != nil {
-		t.Errorf("EventRepo.FindByID = %v, want nil", e)
+	if e, err := (&EventRepo{}).FindByID(id); e != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Errorf("EventRepo.FindByID = %v, %v, want nil, ErrRecordNotFound", e, err)
 	}
 	if err := (&EventRepo{}).DeleteByID(id); err == nil {
 		t.Error("EventRepo.DeleteByID should fail")

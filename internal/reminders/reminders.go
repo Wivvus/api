@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/Wivvus/api/internal/email"
@@ -30,7 +31,7 @@ func run() {
 		eventURL := fmt.Sprintf("%s/run/%d", appURL, event.ID)
 		for _, user := range ar.AttendeesNeedingReminderForEvent(event.ID) {
 			if err := email.SendEventReminder(user.Email, user.Name, event.Name, event.LocalStartTime(), eventURL); err != nil {
-				log.Printf("failed to send reminder to %s for event %d: %v", user.Email, event.ID, err)
+				log.Printf("failed to send reminder to user %d for event %d: %s", user.ID, event.ID, failureReason(err, user.Email))
 				continue
 			}
 			ar.MarkReminderSent(event.ID, user.ID)
@@ -47,10 +48,19 @@ func run() {
 		}
 		for _, user := range ar.AttendeesNeedingRatingReminderForEvent(event.ID, event.CreatorUserID) {
 			if err := email.SendRatingReminder(user.Email, user.Name, event.Name, creatorName, eventURL); err != nil {
-				log.Printf("failed to send rating reminder to %s for event %d: %v", user.Email, event.ID, err)
+				log.Printf("failed to send rating reminder to user %d for event %d: %s", user.ID, event.ID, failureReason(err, user.Email))
 				continue
 			}
 			ar.MarkRatingReminderSent(event.ID, user.ID)
 		}
 	}
+}
+
+// failureReason returns the error text without the recipient's address, which mail servers often quote.
+func failureReason(err error, address string) string {
+	if address == "" {
+		return err.Error()
+	}
+	// Servers don't always keep the address's original case.
+	return regexp.MustCompile("(?i)"+regexp.QuoteMeta(address)).ReplaceAllLiteralString(err.Error(), "[recipient]")
 }

@@ -188,7 +188,8 @@ func attend(ctx *gin.Context) {
 	// Attending again only changes the chosen option.
 	alreadyAttending := ar.IsAttending(event.ID, user.ID)
 	if err := ar.Attend(event.ID, user.ID, body.OptionID); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("failed to attend event %d for user %d: %v", event.ID, user.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to attend " + event.Sport})
 		return
 	}
 	if !alreadyAttending {
@@ -205,7 +206,8 @@ func drop(ctx *gin.Context) {
 	}
 	ar := models.AttendanceRepo{}
 	if err := ar.Drop(event.ID, user.ID); err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		log.Printf("failed to drop event %d for user %d: %v", event.ID, user.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to drop " + event.Sport})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
@@ -273,11 +275,22 @@ func list(ctx *gin.Context, sport string) {
 	lngMin, errC := strconv.ParseFloat(ctx.Query("lng_min"), 64)
 	lngMax, errD := strconv.ParseFloat(ctx.Query("lng_max"), 64)
 
+	var events models.Events
 	if errA == nil && errB == nil && errC == nil && errD == nil {
 		bbox := models.BoundingBox{LatMin: latMin, LatMax: latMax, LngMin: lngMin, LngMax: lngMax}
-		ctx.JSON(http.StatusOK, er.AllInBounds(bbox, f).ToAPI())
+		events, err = er.AllInBounds(bbox, f)
+	} else {
+		events, err = er.All(f)
+	}
+	if err != nil {
+		what := "events"
+		if sport != "" {
+			what = sport + "s"
+		}
+		log.Printf("failed to list %s: %v", what, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load " + what})
 		return
 	}
 
-	ctx.JSON(http.StatusOK, er.All(f).ToAPI())
+	ctx.JSON(http.StatusOK, events.ToAPI())
 }

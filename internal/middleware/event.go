@@ -3,7 +3,6 @@ package middleware
 import (
 	"net/http"
 
-	"github.com/Wivvus/api/internal/models"
 	"github.com/gin-gonic/gin"
 )
 
@@ -12,10 +11,8 @@ import (
 // with its actual sport so that clients can redirect to the right place.
 func EventRequired(sport string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		er := models.EventRepo{}
-		event := er.FindByID(c.Param("id"))
+		event := FindEvent(c, sport)
 		if event == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 			c.Abort()
 			return
 		}
