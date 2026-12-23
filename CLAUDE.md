@@ -53,6 +53,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 | `reminders/` | Background goroutine sending email reminders 12 hours before events and rating-request emails 12 hours after |
 | `geocoder/` | Background goroutine looking up the addresses of upcoming events' pins, one a minute |
 | `email/` | Transactional email sending |
+| `dbtest/` | Stand-in databases for tests, used with `models.UseDB` |
 | `metrics/` | PostHog server-side event tracking |
 
 **Models pattern:**

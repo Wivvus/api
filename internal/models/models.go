@@ -27,6 +27,14 @@ func PingDB() error {
 	return sqlDB.Ping()
 }
 
+// UseDB replaces the database that the repos use until restore is called. It is
+// for tests in any package; the API itself uses ConnectDB.
+func UseDB(replacement *gorm.DB) (restore func()) {
+	original := db
+	db = replacement
+	return func() { db = original }
+}
+
 func ConnectDB(dsn string) {
 	var err error
 	db, err = gorm.Open(postgres.Open(dsn), &gorm.Config{
