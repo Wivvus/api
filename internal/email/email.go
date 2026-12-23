@@ -1,11 +1,51 @@
 package email
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/smtp"
 	"os"
+	"regexp"
+	"strings"
 	"time"
 )
+
+var controlChars = regexp.MustCompile(`\p{Cc}+`)
+
+// headerValue keeps a header value on one line by replacing each run of control characters with a space.
+func headerValue(s string) string {
+	return controlChars.ReplaceAllString(s, " ")
+}
+
+// encodeSubject leaves printable ASCII as it is, and otherwise returns encoded words folded one per line.
+// The mime package's encoder doesn't fold, or encode ASCII text that already looks like an encoded word.
+func encodeSubject(s string) string {
+	s = headerValue(s)
+	if !strings.Contains(s, "=?") && !strings.ContainsFunc(s, func(r rune) bool { return r > '~' }) {
+		return s
+	}
+	const maxBytes = 39 // per word, which keeps every line within the 76 characters RFC 2047 allows
+	var words []string
+	start := 0
+	for i, r := range s {
+		if i+len(string(r))-start > maxBytes {
+			words = append(words, encodedWord(s[start:i]))
+			start = i
+		}
+	}
+	return strings.Join(append(words, encodedWord(s[start:])), "\r\n ")
+}
+
+func encodedWord(s string) string {
+	return "=?utf-8?b?" + base64.StdEncoding.EncodeToString([]byte(s)) + "?="
+}
+
+// buildMessage returns a plain-text UTF-8 email. Every send function should build its message here.
+func buildMessage(from, to, subject, body string) []byte {
+	return []byte(fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n"+
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n%s",
+		headerValue(from), headerValue(to), encodeSubject(subject), body))
+}
 
 // SendEventReminder emails a reminder; startTime should already be in the event's timezone.
 func SendEventReminder(toEmail, name, eventName string, startTime time.Time, eventURL string) error {
@@ -28,7 +68,7 @@ View the event: %s
 
 See you on the run!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), eventURL)
 
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s", from, toEmail, subject, body)
+	msg := buildMessage(from, toEmail, subject, body)
 
 	addr := host + ":" + port
 	var auth smtp.Auth
@@ -36,7 +76,7 @@ See you on the run!`, name, eventName, startTime.Format("Monday 2 January 2006 a
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, []byte(msg))
+	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
 }
 
 func SendRatingReminder(toEmail, name, eventName, creatorName, eventURL string) error {
@@ -64,7 +104,7 @@ Leave a rating and optional comment here:
 
 Your feedback helps other runners find great events.`, name, ownerPossessive, eventName, eventURL)
 
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s", from, toEmail, subject, body)
+	msg := buildMessage(from, toEmail, subject, body)
 
 	addr := host + ":" + port
 	var auth smtp.Auth
@@ -72,7 +112,7 @@ Your feedback helps other runners find great events.`, name, ownerPossessive, ev
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, []byte(msg))
+	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
 }
 
 func SendPasswordReset(toEmail, link string) error {
@@ -97,7 +137,7 @@ This link expires in 24 hours.
 
 If you didn't request this, you can ignore this email.`, link)
 
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s", from, toEmail, subject, body)
+	msg := buildMessage(from, toEmail, subject, body)
 
 	addr := host + ":" + port
 	var auth smtp.Auth
@@ -105,7 +145,7 @@ If you didn't request this, you can ignore this email.`, link)
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, []byte(msg))
+	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
 }
 
 func SendVerification(toEmail, name, verificationLink string) error {
@@ -130,7 +170,7 @@ This link expires in 24 hours.
 
 If you didn't create an account, you can ignore this email.`, name, verificationLink)
 
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s", from, toEmail, subject, body)
+	msg := buildMessage(from, toEmail, subject, body)
 
 	addr := host + ":" + port
 	var auth smtp.Auth
@@ -138,5 +178,5 @@ If you didn't create an account, you can ignore this email.`, name, verification
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, []byte(msg))
+	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
 }
