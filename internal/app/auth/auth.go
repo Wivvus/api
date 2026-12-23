@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -12,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wivvus/api/internal/email"
 	"github.com/Wivvus/api/internal/metrics"
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
@@ -20,6 +20,7 @@ import (
 	"github.com/Wivvus/api/internal/tokens"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 func ConfigureRouter(r *gin.Engine) {
@@ -51,8 +52,13 @@ func register(c *gin.Context) {
 		return
 	}
 
+	address, ok := emailRequestAllowed(c, body.Email)
+	if !ok {
+		return
+	}
+
 	vr := &models.VerificationRepo{}
-	token, err := vr.Create(body.Email, name)
+	token, err := vr.Create(address, name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create verification token"})
 		return
@@ -61,10 +67,7 @@ func register(c *gin.Context) {
 	appURL := os.Getenv("APP_URL")
 	link := fmt.Sprintf("%s/set-password?token=%s", appURL, token.Token)
 
-	if err := email.SendVerification(body.Email, link); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send verification email"})
-		return
-	}
+	inBackground("sending a sign-up email", func() { sendVerification(address, link) })
 
 	c.JSON(http.StatusOK, gin.H{"message": "Check your email to continue"})
 }
@@ -86,8 +89,13 @@ func setPassword(c *gin.Context) {
 
 	vr := &models.VerificationRepo{}
 	vt, err := vr.FindValid(body.Token)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired token"})
+		return
+	}
+	if err != nil {
+		log.Printf("failed to load verification token: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save account"})
 		return
 	}
 
@@ -100,6 +108,7 @@ func setPassword(c *gin.Context) {
 	ur := &models.UserRepo{}
 	user, err := ur.UpsertLocalPassword(vt.Email, string(hash), vt.Name)
 	if err != nil {
+		log.Printf("failed to save account when setting a password: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save account"})
 		return
 	}
@@ -175,7 +184,7 @@ func googleAuth(c *gin.Context) {
 
 	user, err := middleware.VerifyGoogleToken(c.Request.Context(), body.IDToken)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid Google token"})
+		googleSignInFailed(c, err)
 		return
 	}
 
@@ -189,6 +198,15 @@ func googleAuth(c *gin.Context) {
 		"token": jwt,
 		"user":  user.ToAPI(),
 	})
+}
+
+// googleSignInFailed responds to an error from middleware.VerifyGoogleToken.
+func googleSignInFailed(c *gin.Context, err error) {
+	if errors.Is(err, middleware.ErrDatabase) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid Google token"})
 }
 
 func getUserEvents(c *gin.Context) {
@@ -229,8 +247,13 @@ func changePassword(c *gin.Context) {
 
 	ur := &models.UserRepo{}
 	existing, err := ur.FindByEmailWithPassword(user.Email)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "no password set on this account"})
+		return
+	}
+	if err != nil {
+		log.Printf("failed to load user %d to change their password: %v", user.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load account"})
 		return
 	}
 
@@ -263,28 +286,14 @@ func forgotPassword(c *gin.Context) {
 		return
 	}
 
-	// Always return 200 to avoid revealing whether an account exists
-	ur := &models.UserRepo{}
-	user, err := ur.FindByEmailWithPassword(body.Email)
-	if err != nil {
-		c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
+	address, ok := emailRequestAllowed(c, body.Email)
+	if !ok {
 		return
 	}
 
-	vr := &models.VerificationRepo{}
-	token, err := vr.Create(user.Email, user.Name)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create reset token"})
-		return
-	}
-
-	appURL := os.Getenv("APP_URL")
-	link := fmt.Sprintf("%s/set-password?token=%s&reset=true", appURL, token.Token)
-
-	if err := email.SendPasswordReset(user.Email, link); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send reset email"})
-		return
-	}
+	// Everything that depends on the account happens in the background, so that neither
+	// the response nor its timing reveals whether there is one.
+	inBackground("sending a password reset", func() { sendPasswordReset(address) })
 
 	c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
 }
@@ -301,8 +310,13 @@ func login(c *gin.Context) {
 
 	ur := &models.UserRepo{}
 	user, err := ur.FindByEmailWithPassword(body.Email)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		return
+	}
+	if err != nil {
+		log.Printf("failed to load the account for a login: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load account"})
 		return
 	}
 
@@ -343,7 +357,7 @@ func googleCodeAuth(c *gin.Context) {
 
 	user, err := middleware.VerifyGoogleToken(c.Request.Context(), idToken)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid Google token"})
+		googleSignInFailed(c, err)
 		return
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -13,11 +14,16 @@ import (
 	"github.com/Wivvus/api/internal/tokens"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 var (
 	verifier *oidc.IDTokenVerifier
 )
+
+// ErrDatabase means that a token is valid but its user couldn't be loaded or saved.
+// It has already been logged, and is safe to send to the client.
+var ErrDatabase = errors.New("failed to load account")
 
 func InitAuth(clientID string) error {
 	provider, err := oidc.NewProvider(context.Background(), "https://accounts.google.com")
@@ -59,6 +65,11 @@ func AuthRequired() gin.HandlerFunc {
 			user, err = verifyGoogleToken(c.Request.Context(), tokenString)
 		}
 
+		if errors.Is(err, ErrDatabase) {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			c.Abort()
+			return
+		}
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 			c.Abort()
@@ -76,6 +87,8 @@ func AuthRequired() gin.HandlerFunc {
 	}
 }
 
+// VerifyGoogleToken returns the token's user, creating it on the first sign-in. The
+// error is ErrDatabase if that fails; any other error means the token isn't valid.
 func VerifyGoogleToken(ctx context.Context, tokenString string) (*models.User, error) {
 	return verifyGoogleToken(ctx, tokenString)
 }
@@ -106,7 +119,8 @@ func verifyGoogleToken(ctx context.Context, tokenString string) (*models.User, e
 	ur := &models.UserRepo{}
 	err = ur.Create(user)
 	if err != nil && !errors.Is(models.UserExists, err) {
-		return nil, errors.New("error storing user data")
+		log.Printf("failed to load or create Google user: %v", err)
+		return nil, ErrDatabase
 	}
 
 	return user, nil
@@ -129,9 +143,13 @@ func verifyLocalToken(tokenString string) (*models.User, error) {
 	}
 
 	ur := &models.UserRepo{}
-	user := ur.FindByID(claims.Subject)
-	if user.ID == 0 {
+	user, err := ur.Lookup(claims.Subject)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errors.New("User not found")
+	}
+	if err != nil {
+		log.Printf("failed to load user %s: %v", claims.Subject, err)
+		return nil, ErrDatabase
 	}
 	return user, nil
 }

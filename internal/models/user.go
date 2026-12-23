@@ -40,13 +40,27 @@ func (u *User) ToAPI() *UserAPIDecorator {
 type UserRepo struct {
 }
 
-func (u *UserRepo) FindByID(id string) *User {
-	user := &User{}
+// Lookup returns gorm.ErrRecordNotFound if the ID is invalid or the user doesn't
+// exist. Any other error means that the lookup itself failed.
+func (u *UserRepo) Lookup(id string) (*User, error) {
 	userID, err := parseID(id)
 	if err != nil {
-		return user
+		return nil, gorm.ErrRecordNotFound
 	}
-	db.First(user, "id = ?", userID)
+	user := &User{}
+	if err := db.First(user, "id = ?", userID).Error; err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// FindByID returns an empty user if there is none or the lookup failed. Use Lookup
+// where the difference matters.
+func (u *UserRepo) FindByID(id string) *User {
+	user, err := u.Lookup(id)
+	if err != nil {
+		return &User{}
+	}
 	return user
 }
 
@@ -58,11 +72,14 @@ func (u *UserRepo) FindByEmail(email string) *User {
 
 func (u *UserRepo) Create(user *User) error {
 	existing := &User{}
-	resp := db.Where("oauth_id = ?", user.OauthID).First(existing)
-	if resp.Error == nil {
+	err := db.Where("oauth_id = ?", user.OauthID).First(existing).Error
+	if err == nil {
 		user.Model = existing.Model
 		user.AvatarURL = existing.AvatarURL
 		return UserExists
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
 	}
 	return db.Create(user).Error
 }
@@ -82,6 +99,9 @@ func (u *UserRepo) UpsertLocalPassword(email string, hash string, name string) (
 		existing.PasswordHash = hash
 		existing.EmailVerified = true
 		return existing, db.Save(existing).Error
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
 	}
 	// No existing account — create a new local one
 	user := &User{

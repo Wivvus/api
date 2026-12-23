@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"regexp"
 	"time"
 
 	"github.com/Wivvus/api/internal/email"
@@ -63,9 +62,5 @@ func eventPage(appURL string, event *models.Event) string {
 
 // failureReason returns the error text without the recipient's address, which mail servers often quote.
 func failureReason(err error, address string) string {
-	if address == "" {
-		return err.Error()
-	}
-	// Servers don't always keep the address's original case.
-	return regexp.MustCompile("(?i)"+regexp.QuoteMeta(address)).ReplaceAllLiteralString(err.Error(), "[recipient]")
+	return email.FailureReason(err, address)
 }

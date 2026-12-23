@@ -76,7 +76,7 @@ See you on the %s!`, name, eventName, startTime.Format("Monday 2 January 2006 at
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
+	return sendMail(addr, auth, from, toEmail, msg)
 }
 
 // SendRatingReminder asks for a rating; sport is "run" or "ride".
@@ -117,7 +117,7 @@ Your feedback helps other %s find great events.`, name, ownerPossessive, eventNa
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
+	return sendMail(addr, auth, from, toEmail, msg)
 }
 
 func SendPasswordReset(toEmail, link string) error {
@@ -150,7 +150,7 @@ If you didn't request this, you can ignore this email.`, link)
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
+	return sendMail(addr, auth, from, toEmail, msg)
 }
 
 // SendVerification doesn't take the name given at sign-up, because the address isn't known to be theirs yet.
@@ -184,5 +184,5 @@ If you didn't create an account, you can ignore this email.`, verificationLink)
 		auth = smtp.PlainAuth("", user, pass, host)
 	}
 
-	return smtp.SendMail(addr, auth, from, []string{toEmail}, msg)
+	return sendMail(addr, auth, from, toEmail, msg)
 }
