@@ -9,6 +9,7 @@ import (
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func ConfigureRouter(r *gin.Engine) {
@@ -40,6 +41,8 @@ func create(ctx *gin.Context) {
 		return
 	}
 
+	// Always create a new event: a client-supplied ID would update an existing one.
+	body.Event.Model = gorm.Model{}
 	if err := models.ValidateEvent(&body.Event); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

@@ -84,8 +84,12 @@ type EventRepo struct {
 }
 
 func (e *EventRepo) FindByID(id string) *Event {
+	eventID, err := parseID(id)
+	if err != nil {
+		return nil
+	}
 	event := &Event{}
-	if result := db.First(event, id); result.Error != nil {
+	if result := db.First(event, "id = ?", eventID); result.Error != nil {
 		return nil
 	}
 	return event
@@ -188,5 +192,9 @@ func (e *EventRepo) AllByCreator(userID uint) Events {
 }
 
 func (e *EventRepo) DeleteByID(id string) error {
-	return db.Delete(&Event{}, id).Error
+	eventID, err := parseID(id)
+	if err != nil {
+		return err
+	}
+	return db.Delete(&Event{}, "id = ?", eventID).Error
 }
