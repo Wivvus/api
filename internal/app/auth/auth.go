@@ -50,8 +50,13 @@ func register(c *gin.Context) {
 		return
 	}
 
+	address, ok := emailRequestAllowed(c, body.Email)
+	if !ok {
+		return
+	}
+
 	vr := &models.VerificationRepo{}
-	token, err := vr.Create(body.Email, name)
+	token, err := vr.Create(address, name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to create verification token"})
 		return
@@ -60,7 +65,7 @@ func register(c *gin.Context) {
 	appURL := os.Getenv("APP_URL")
 	link := fmt.Sprintf("%s/set-password?token=%s", appURL, token.Token)
 
-	if err := email.SendVerification(body.Email, link); err != nil {
+	if err := email.SendVerification(address, link); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to send verification email"})
 		return
 	}
@@ -259,9 +264,14 @@ func forgotPassword(c *gin.Context) {
 		return
 	}
 
-	// Always return 200 to avoid revealing whether an account exists
+	address, ok := emailRequestAllowed(c, body.Email)
+	if !ok {
+		return
+	}
+
+	// Respond in the same way whether or not there is an account, to avoid revealing which
 	ur := &models.UserRepo{}
-	user, err := ur.FindByEmailWithPassword(body.Email)
+	user, err := ur.FindByEmailWithPassword(address)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
 		return
