@@ -42,7 +42,11 @@ type UserRepo struct {
 
 func (u *UserRepo) FindByID(id string) *User {
 	user := &User{}
-	db.First(user, id)
+	userID, err := parseID(id)
+	if err != nil {
+		return user
+	}
+	db.First(user, "id = ?", userID)
 	return user
 }
 
