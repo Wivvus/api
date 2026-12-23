@@ -295,6 +295,10 @@ func forgotPassword(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
 }
 
+// dummyHash is compared with the password when there is no account to check it against.
+// It must have the same cost as the hashes of real passwords.
+var dummyHash = []byte("$2a$10$aVvjzKFFeWEtzvovZLFXOuhtBG7gWmyBT2.lc6.rRoOC4/bANWFa2")
+
 func login(c *gin.Context) {
 	var body struct {
 		Email    string `json:"email" binding:"required"`
@@ -308,6 +312,9 @@ func login(c *gin.Context) {
 	ur := &models.UserRepo{}
 	user, err := ur.FindByEmailWithPassword(body.Email)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// Only for the time it takes, so that every failed login takes about as long. The
+		// result is ignored, because no password is right without an account.
+		bcrypt.CompareHashAndPassword(dummyHash, []byte(body.Password))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
 		return
 	}
