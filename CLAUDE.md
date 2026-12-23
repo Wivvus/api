@@ -49,7 +49,8 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 | `models/` | GORM models + repo structs. `ConnectDB` runs `AutoMigrate`. Single package-level `db *gorm.DB` shared by all repos. |
 | `middleware/` | `AuthRequired()` — verifies local JWT or Google OIDC token; sets `"user"` in gin context. `InitAuth` must be called at startup with `GOOGLE_OAUTH_CLIENT_ID`. |
 | `tokens/` | HS256 JWT sign/verify, 30-day expiry |
-| `storage/` | DigitalOcean Spaces (S3-compatible) for avatar storage. Google avatars are lazily copied to Spaces on first authenticated request. |
+| `gpx/` | Reads uploaded GPX files: distance, elevation gain and a simplified polyline |
+| `storage/` | DigitalOcean Spaces (S3-compatible) for avatars (public) and rides' GPX files (private). Google avatars are lazily copied to Spaces on first authenticated request. |
 | `reminders/` | Background goroutine sending email reminders 12 hours before events and rating-request emails 12 hours after |
 | `geocoder/` | Background goroutine looking up the addresses of upcoming events' pins, one a minute |
 | `email/` | Transactional email sending |

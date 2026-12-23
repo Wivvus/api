@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -199,10 +200,13 @@ func getUserEvents(c *gin.Context) {
 func deleteAccount(c *gin.Context) {
 	user := c.MustGet("user").(*models.User)
 	ur := &models.UserRepo{}
-	if err := ur.Delete(user.ID); err != nil {
+	gpxKeys, err := ur.Delete(user.ID)
+	if err != nil {
+		log.Printf("failed to delete user %d: %v", user.ID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete account"})
 		return
 	}
+	storage.DeleteGPX(gpxKeys...)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 

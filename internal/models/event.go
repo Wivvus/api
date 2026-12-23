@@ -311,10 +311,27 @@ func (e *EventRepo) AllByCreator(userID uint) Events {
 	return events
 }
 
-func (e *EventRepo) DeleteByID(id string) error {
+// DeleteByID returns the keys of the event's stored GPX files, which are no longer
+// used and should be deleted.
+func (e *EventRepo) DeleteByID(id string) (gpxKeys []string, err error) {
 	eventID, err := parseID(id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return db.Delete(&Event{}, "id = ?", eventID).Error
+	err = db.Transaction(func(tx *gorm.DB) error {
+		gpxKeys, err = deleteEvents(tx, "id = ?", eventID)
+		return err
+	})
+	return gpxKeys, err
+}
+
+// deleteEvents deletes the matching events and returns the keys of their GPX files.
+func deleteEvents(tx *gorm.DB, query string, args ...any) ([]string, error) {
+	var deleted []*Event
+	err := tx.Clauses(clause.Returning{Columns: []clause.Column{{Name: "id"}}}).
+		Where(query, args...).Delete(&deleted).Error
+	if err != nil {
+		return nil, err
+	}
+	return clearRoutes(tx, deleted)
 }

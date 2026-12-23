@@ -3,16 +3,23 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
+	"log"
 	"mime/multipart"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
+
+// gpxTimeout limits how long storing or deleting one GPX file can take.
+const gpxTimeout = 30 * time.Second
 
 func newClient() *s3.Client {
 	return s3.New(s3.Options{
@@ -69,4 +76,53 @@ func CopyFromURL(srcURL, filename string) (string, error) {
 	}
 
 	return putObject(bytes.NewReader(data), fmt.Sprintf("avatars/%s", filename), ct)
+}
+
+// UploadGPX stores a GPX file under a new random key, which it returns. The file
+// is private, because it can say more about the rider than Wivvus shows.
+func UploadGPX(file io.ReadSeeker) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gpxTimeout)
+	defer cancel()
+	key := fmt.Sprintf("gpx/%s.gpx", rand.Text())
+	_, err := newClient().PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(os.Getenv("DO_SPACES_BUCKET")),
+		Key:         aws.String(key),
+		Body:        file,
+		ContentType: aws.String("application/gpx+xml"),
+		ACL:         types.ObjectCannedACLPrivate,
+	})
+	if err != nil {
+		// The file may have been stored even so, or may still be. The key is in
+		// the error so that it can be found in the logs.
+		DeleteGPX(key)
+		return "", fmt.Errorf("%s: %w", key, err)
+	}
+	return key, nil
+}
+
+// DeleteGPX deletes GPX files that are no longer used, in the background so that
+// slow storage doesn't delay the response. Failures are only logged, as the files
+// are private and nothing refers to them any more.
+func DeleteGPX(keys ...string) {
+	if len(keys) == 0 {
+		return
+	}
+	client, bucket := newClient(), os.Getenv("DO_SPACES_BUCKET")
+	go func() {
+		for _, key := range keys {
+			if err := deleteObject(client, bucket, key); err != nil {
+				log.Printf("failed to delete unused GPX file %s: %v", key, err)
+			}
+		}
+	}()
+}
+
+func deleteObject(client *s3.Client, bucket, key string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), gpxTimeout)
+	defer cancel()
+	_, err := client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(bucket),
+		Key:    aws.String(key),
+	})
+	return err
 }

@@ -24,7 +24,7 @@ func TestFindByIDRejectsSQL(t *testing.T) {
 	if e, err := (&EventRepo{}).FindByID(id); e != nil || !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Errorf("EventRepo.FindByID = %v, %v, want nil, ErrRecordNotFound", e, err)
 	}
-	if err := (&EventRepo{}).DeleteByID(id); err == nil {
+	if _, err := (&EventRepo{}).DeleteByID(id); err == nil {
 		t.Error("EventRepo.DeleteByID should fail")
 	}
 	if u := (&UserRepo{}).FindByID(id); u == nil || u.ID != 0 {

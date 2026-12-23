@@ -2,8 +2,12 @@ package models
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/Wivvus/api/internal/gpx"
 )
 
 func validEvent(sport string) *Event {
@@ -154,6 +158,21 @@ func TestRideAPIOutput(t *testing.T) {
 	}
 }
 
+func TestRideRoutePolyline(t *testing.T) {
+	event := &Event{Sport: SportRide}
+	out := apiJSON(t, event, &RideDetails{RouteGPXKey: "gpx/secret.gpx", RoutePolyline: gpx.Polyline{{{41.5, 2}, {41.6, 2.1}}}})
+	ride := out["ride"].(map[string]any)
+	if got := fmt.Sprint(ride["route_polyline"]); got != "[[[41.5 2] [41.6 2.1]]]" {
+		t.Errorf("route_polyline = %v", got)
+	}
+	if strings.Contains(fmt.Sprint(out), "secret") {
+		t.Errorf("the GPX key should not be returned: %v", out)
+	}
+	if ride := apiJSON(t, event, &RideDetails{})["ride"].(map[string]any); ride["route_polyline"] != nil {
+		t.Errorf("a ride without a GPX file has a polyline: %v", ride)
+	}
+}
+
 func TestServerControlledFieldsAreNotBound(t *testing.T) {
 	e := &Event{}
 	if err := json.Unmarshal([]byte(`{"name":"x","sport":"ride"}`), e); err != nil {
@@ -164,11 +183,11 @@ func TestServerControlledFieldsAreNotBound(t *testing.T) {
 	}
 
 	r := &RideDetails{}
-	body := `{"ride_type":"road","event_id":9,"EventID":9,"route_gpx_key":"k","RouteGPXKey":"k"}`
+	body := `{"ride_type":"road","event_id":9,"EventID":9,"route_gpx_key":"k","RouteGPXKey":"k","route_polyline":[[[1,2]]],"RoutePolyline":[[[1,2]]]}`
 	if err := json.Unmarshal([]byte(body), r); err != nil {
 		t.Fatal(err)
 	}
-	if r.RideType != "road" || r.EventID != 0 || r.RouteGPXKey != "" {
+	if r.RideType != "road" || r.EventID != 0 || r.RouteGPXKey != "" || r.RoutePolyline != nil {
 		t.Errorf("internal ride fields should not be settable by clients: %+v", r)
 	}
 }

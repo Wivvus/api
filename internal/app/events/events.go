@@ -10,6 +10,7 @@ import (
 	"github.com/Wivvus/api/internal/metrics"
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
+	"github.com/Wivvus/api/internal/storage"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -26,6 +27,10 @@ func ConfigureRouter(r *gin.Engine) {
 		r.POST(path+"/:id/attend", middleware.AuthRequired(), event, attend)
 		r.DELETE(path+"/:id/attend", middleware.AuthRequired(), event, drop)
 	}
+	ride := middleware.EventRequired(models.SportRide)
+	r.POST("/gpx/parse", middleware.AuthRequired(), parseGPX)
+	r.PUT("/ride/:id/gpx", middleware.AuthRequired(), ride, putGPX)
+	r.DELETE("/ride/:id/gpx", middleware.AuthRequired(), ride, deleteGPX)
 	r.GET("/runs", func(ctx *gin.Context) { list(ctx, models.SportRun) })
 	r.GET("/rides", func(ctx *gin.Context) { list(ctx, models.SportRide) })
 	r.GET("/events", listAll)
@@ -153,11 +158,13 @@ func delete(ctx *gin.Context) {
 	}
 
 	er := models.EventRepo{}
-	if err := er.DeleteByID(strconv.FormatUint(uint64(existing.ID), 10)); err != nil {
+	gpxKeys, err := er.DeleteByID(strconv.FormatUint(uint64(existing.ID), 10))
+	if err != nil {
 		log.Printf("failed to delete event %d: %v", existing.ID, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete " + existing.Sport})
 		return
 	}
+	storage.DeleteGPX(gpxKeys...)
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
 }
 

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 
+	"github.com/Wivvus/api/internal/gpx"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -34,6 +35,8 @@ type RideDetails struct {
 	ElevationGainM float64 `json:"elevation_gain_m"`
 	RouteURL       string  `json:"route_url"`
 	RouteGPXKey    string  `json:"-"` // internal storage key, never bound from or returned to clients
+	// RoutePolyline is computed from the GPX file, so it isn't bound from clients.
+	RoutePolyline gpx.Polyline `json:"-" gorm:"type:text;serializer:json"`
 }
 
 type RideDetailsAPI struct {
@@ -42,6 +45,8 @@ type RideDetailsAPI struct {
 	RideType       string  `json:"ride_type"`
 	ElevationGainM float64 `json:"elevation_gain_m"`
 	RouteURL       string  `json:"route_url"`
+	// RoutePolyline is left out of event lists, to keep them small.
+	RoutePolyline gpx.Polyline `json:"route_polyline,omitempty"`
 }
 
 func (r *RideDetails) ToAPI() *RideDetailsAPI {
@@ -51,6 +56,7 @@ func (r *RideDetails) ToAPI() *RideDetailsAPI {
 		RideType:       r.RideType,
 		ElevationGainM: r.ElevationGainM,
 		RouteURL:       r.RouteURL,
+		RoutePolyline:  r.RoutePolyline,
 	}
 }
 
@@ -67,14 +73,15 @@ func (r *RideDetailsRepo) ForEvent(eventID uint) *RideDetails {
 	return ride
 }
 
-// ForEvents returns the ride details for several events, keyed by event ID.
+// ForEvents returns the ride details for several events, keyed by event ID. They
+// don't include the route polylines, which are only needed for single events.
 func (r *RideDetailsRepo) ForEvents(eventIDs []uint) map[uint]*RideDetails {
 	byEvent := map[uint]*RideDetails{}
 	if len(eventIDs) == 0 {
 		return byEvent
 	}
 	var rides []*RideDetails
-	if err := db.Where("event_id IN ?", eventIDs).Find(&rides).Error; err != nil {
+	if err := db.Omit("RoutePolyline").Where("event_id IN ?", eventIDs).Find(&rides).Error; err != nil {
 		log.Printf("failed to load ride details for %d events: %v", len(eventIDs), err)
 		return byEvent
 	}
@@ -85,13 +92,58 @@ func (r *RideDetailsRepo) ForEvents(eventIDs []uint) map[uint]*RideDetails {
 }
 
 // saveRideDetails creates or updates an event's ride details, including zero
-// values. An existing route_gpx_key is left alone, as clients can't supply it.
+// values. Any existing GPX route is left alone, as it is changed separately.
 func saveRideDetails(tx *gorm.DB, eventID uint, ride *RideDetails) error {
 	ride.EventID = eventID
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "event_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"avg_speed_kmh", "all_speeds", "ride_type", "elevation_gain_m", "route_url"}),
 	}).Create(ride).Error
+}
+
+// ReplaceRoute sets the ride's stored GPX file and its polyline, or clears them if
+// the key is empty. It returns the key of the file that was replaced, if any, or
+// gorm.ErrRecordNotFound if the ride no longer exists.
+func (r *RideDetailsRepo) ReplaceRoute(eventID uint, key string, polyline gpx.Polyline) (string, error) {
+	oldKey := ""
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// Locking the event makes simultaneous replacements and deletions wait
+		// their turn, so that each file is replaced exactly once.
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&Event{}, eventID).Error; err != nil {
+			return err
+		}
+		ride := &RideDetails{}
+		if err := tx.Select("route_gpx_key").First(ride, "event_id = ?", eventID).Error; err != nil {
+			return err
+		}
+		oldKey = ride.RouteGPXKey
+		return tx.Model(&RideDetails{}).Where("event_id = ?", eventID).
+			Select("RouteGPXKey", "RoutePolyline").
+			Updates(&RideDetails{RouteGPXKey: key, RoutePolyline: polyline}).Error
+	})
+	return oldKey, err
+}
+
+// HasRoute reports whether the ride uses the GPX file with the given key.
+func (r *RideDetailsRepo) HasRoute(eventID uint, key string) (bool, error) {
+	var count int64
+	err := db.Model(&RideDetails{}).Where("event_id = ? AND route_gpx_key = ?", eventID, key).Count(&count).Error
+	return count > 0, err
+}
+
+// clearRoutes removes the GPX routes of events that are being deleted, and
+// returns the keys of the files, to be deleted once the transaction is saved.
+func clearRoutes(tx *gorm.DB, events []*Event) ([]string, error) {
+	ids := []uint{}
+	for _, event := range events {
+		ids = append(ids, event.ID)
+	}
+	var keys []string
+	routes := tx.Model(&RideDetails{}).Where("event_id IN ? AND route_gpx_key <> ''", ids).Session(&gorm.Session{})
+	if err := routes.Pluck("route_gpx_key", &keys).Error; err != nil || len(keys) == 0 {
+		return nil, err
+	}
+	return keys, routes.Select("RouteGPXKey", "RoutePolyline").Updates(&RideDetails{}).Error
 }
 
 func IsRideType(s string) bool {
