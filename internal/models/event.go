@@ -222,10 +222,10 @@ func (e *EventRepo) EventsInReminderWindow() Events {
 	return events
 }
 
-func (e *EventRepo) AllByCreator(userID uint) Events {
+func (e *EventRepo) AllByCreator(userID uint) (Events, error) {
 	events := Events{}
-	db.Where("creator_user_id = ?", userID).Order("start_time DESC").Find(&events)
-	return events
+	err := db.Where("creator_user_id = ?", userID).Order("start_time DESC").Find(&events).Error
+	return events, err
 }
 
 func (e *EventRepo) DeleteByID(id string) error {

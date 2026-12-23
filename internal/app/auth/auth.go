@@ -1,15 +1,18 @@
 package auth
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -212,7 +215,13 @@ func googleSignInFailed(c *gin.Context, err error) {
 func getUserEvents(c *gin.Context) {
 	user := c.MustGet("user").(*models.User)
 	er := models.EventRepo{}
-	c.JSON(http.StatusOK, er.AllByCreator(user.ID).ToAPI())
+	events, err := er.AllByCreator(user.ID)
+	if err != nil {
+		log.Printf("failed to list the runs of user %d: %v", user.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load runs"})
+		return
+	}
+	c.JSON(http.StatusOK, events.ToAPI())
 }
 
 func deleteAccount(c *gin.Context) {
@@ -355,7 +364,12 @@ func googleCodeAuth(c *gin.Context) {
 
 	idToken, err := exchangeGoogleCode(body.Code, body.RedirectURI)
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		log.Printf("failed to exchange a Google sign-in code: %v", err)
+		status := http.StatusServiceUnavailable
+		if errors.Is(err, errCodeRefused) {
+			status = http.StatusUnauthorized
+		}
+		c.JSON(status, gin.H{"error": "couldn't confirm your Google account"})
 		return
 	}
 
@@ -377,6 +391,24 @@ func googleCodeAuth(c *gin.Context) {
 	})
 }
 
+// googleTimeout limits the whole code exchange, including reading the response.
+const googleTimeout = 10 * time.Second
+
+// maxGoogleResponse is far more than a normal response needs.
+const maxGoogleResponse = 1 << 20
+
+// googleErrorCodes are the errors that are logged by name: those in RFC 6749, section 5.2,
+// and one of Google's own.
+var googleErrorCodes = []string{
+	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+	"unsupported_grant_type", "invalid_scope", "redirect_uri_mismatch",
+}
+
+// errCodeRefused means that Google answered, but didn't accept the code.
+var errCodeRefused = errors.New("google refused the code")
+
+// exchangeGoogleCode returns an ID token. Its errors are safe to log: they never quote the
+// response, which could include the code, the client secret or a token.
 func exchangeGoogleCode(code, redirectURI string) (string, error) {
 	data := url.Values{}
 	data.Set("code", code)
@@ -385,19 +417,35 @@ func exchangeGoogleCode(code, redirectURI string) (string, error) {
 	data.Set("redirect_uri", redirectURI)
 	data.Set("grant_type", "authorization_code")
 
-	resp, err := http.PostForm("https://oauth2.googleapis.com/token", data)
+	client := &http.Client{
+		Timeout: googleTimeout,
+		// Following a redirect could send the code and the client secret somewhere else.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := client.PostForm("https://oauth2.googleapis.com/token", data)
 	if err != nil {
-		return "", err
+		return "", googleRequestError(err)
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGoogleResponse))
 	if err != nil {
-		return "", err
+		return "", googleRequestError(err)
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("google token exchange failed: %s", string(body))
+		var failure struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(body, &failure)
+		if !slices.Contains(googleErrorCodes, failure.Error) {
+			failure.Error = "unrecognised"
+		}
+		err := fmt.Errorf("google token exchange failed: status %d, error %s", resp.StatusCode, failure.Error)
+		if resp.StatusCode == http.StatusBadRequest {
+			return "", fmt.Errorf("%w: %w", errCodeRefused, err)
+		}
+		return "", err
 	}
 
 	var result struct {
@@ -408,4 +456,21 @@ func exchangeGoogleCode(code, redirectURI string) (string, error) {
 	}
 
 	return result.IDToken, nil
+}
+
+// googleRequestError returns a loggable version of an error from net/http, which can quote
+// parts of a malformed response. Only connection errors, which can't, keep their detail.
+func googleRequestError(err error) error {
+	var connection *net.OpError
+	var certificate *tls.CertificateVerificationError
+	var timeout net.Error
+	switch {
+	case errors.As(err, &connection):
+		return fmt.Errorf("couldn't connect to google, or lost the connection: %.200q", connection.Error())
+	case errors.As(err, &certificate):
+		return fmt.Errorf("couldn't verify google's certificate: %.200q", certificate.Error())
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return errors.New("the request to google timed out")
+	}
+	return errors.New("the request to google failed, or its response was malformed")
 }
