@@ -305,10 +305,10 @@ func (e *EventRepo) EventsInReminderWindow() Events {
 	return events
 }
 
-func (e *EventRepo) AllByCreator(userID uint) Events {
+func (e *EventRepo) AllByCreator(userID uint) (Events, error) {
 	events := Events{}
-	db.Where("creator_user_id = ?", userID).Order("start_time DESC").Find(&events)
-	return events
+	err := db.Where("creator_user_id = ?", userID).Order("start_time DESC").Find(&events).Error
+	return events, err
 }
 
 // DeleteByID returns the keys of the event's stored GPX files, which are no longer

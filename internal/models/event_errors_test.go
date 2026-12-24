@@ -21,4 +21,7 @@ func TestEventRepoReportsDatabaseErrors(t *testing.T) {
 	if _, err := er.AllInBounds(BoundingBox{}, Filters{}); !errors.Is(err, dbtest.ErrUnreachable) {
 		t.Errorf("AllInBounds error = %v, want %v", err, dbtest.ErrUnreachable)
 	}
+	if _, err := er.AllByCreator(7); !errors.Is(err, dbtest.ErrUnreachable) {
+		t.Errorf("AllByCreator error = %v, want %v", err, dbtest.ErrUnreachable)
+	}
 }

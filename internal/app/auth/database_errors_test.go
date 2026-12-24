@@ -159,3 +159,32 @@ func TestChangePasswordWithoutPasswordOrDatabase(t *testing.T) {
 		})
 	}
 }
+
+func TestUserEventsWithoutRunsOrDatabase(t *testing.T) {
+	_, _, _, logs := useTestLimiter(t)
+	for _, tt := range []struct {
+		name, body string
+		db         *gorm.DB
+		status     int
+		wantLog    string
+	}{
+		{"no runs", `[]`, dbtest.Empty(), http.StatusOK, ""},
+		{"database error", `{"error":"failed to load events"}`, dbtest.Unreachable(), http.StatusInternalServerError,
+			"failed to list the events of user 7: " + dbtest.ErrUnreachable.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			logs.Reset()
+			defer models.UseDB(tt.db)()
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Set("user", &models.User{Model: gorm.Model{ID: 7}})
+			getUserEvents(c)
+			if w.Code != tt.status || w.Body.String() != tt.body {
+				t.Errorf("got %d %s, want %d %s", w.Code, w.Body, tt.status, tt.body)
+			}
+			if (logs.Len() > 0) != (tt.wantLog != "") || !strings.Contains(logs.String(), tt.wantLog) {
+				t.Errorf("logged %q, want %q", logs, tt.wantLog)
+			}
+		})
+	}
+}
