@@ -26,6 +26,9 @@ const (
 	maxElevationGainM = 10000 // a little more than climbing Everest from sea level
 )
 
+// ErrRouteRemoved means that a ride's GPX route was removed after an upload started.
+var ErrRouteRemoved = errors.New("the route was removed while this file was being uploaded")
+
 // RideDetails holds the ride-specific data for an event whose sport is "ride".
 type RideDetails struct {
 	EventID        uint    `json:"-" gorm:"primaryKey;autoIncrement:false"`
@@ -37,6 +40,9 @@ type RideDetails struct {
 	RouteGPXKey    string  `json:"-"` // internal storage key, never bound from or returned to clients
 	// RoutePolyline is computed from the GPX file, so it isn't bound from clients.
 	RoutePolyline gpx.Polyline `json:"-" gorm:"type:text;serializer:json"`
+	// RouteRemovals counts the requests to remove the GPX file, whether or not there
+	// was one, so that an upload in progress can't bring the route back.
+	RouteRemovals int `json:"-" gorm:"not null;default:0"`
 }
 
 type RideDetailsAPI struct {
@@ -101,10 +107,20 @@ func saveRideDetails(tx *gorm.DB, eventID uint, ride *RideDetails) error {
 	}).Create(ride).Error
 }
 
-// ReplaceRoute sets the ride's stored GPX file and its polyline, or clears them if
-// the key is empty. It returns the key of the file that was replaced, if any, or
+// RouteRemovals returns how often the ride's GPX route has been removed, for
+// ReplaceRoute. It is 0 if the ride doesn't exist.
+func (r *RideDetailsRepo) RouteRemovals(eventID uint) (int, error) {
+	ride := &RideDetails{}
+	err := db.Select("route_removals").Where("event_id = ?", eventID).Find(ride).Error
+	return ride.RouteRemovals, err
+}
+
+// ReplaceRoute sets the ride's stored GPX file and its polyline, or removes them if
+// the key is empty. For a new file, removals is what RouteRemovals returned before
+// the upload; nothing is saved, and the error is ErrRouteRemoved, if it has changed.
+// ReplaceRoute returns the key of the file that was replaced, if any, or
 // gorm.ErrRecordNotFound if the ride no longer exists.
-func (r *RideDetailsRepo) ReplaceRoute(eventID uint, key string, polyline gpx.Polyline) (string, error) {
+func (r *RideDetailsRepo) ReplaceRoute(eventID uint, key string, polyline gpx.Polyline, removals int) (string, error) {
 	oldKey := ""
 	err := db.Transaction(func(tx *gorm.DB) error {
 		// Locking the event makes simultaneous replacements and deletions wait
@@ -113,15 +129,28 @@ func (r *RideDetailsRepo) ReplaceRoute(eventID uint, key string, polyline gpx.Po
 			return err
 		}
 		ride := &RideDetails{}
-		if err := tx.Select("route_gpx_key").First(ride, "event_id = ?", eventID).Error; err != nil {
+		if err := tx.Select("route_gpx_key", "route_removals").First(ride, "event_id = ?", eventID).Error; err != nil {
 			return err
 		}
 		oldKey = ride.RouteGPXKey
+		if err := ride.replaceRoute(key, polyline, removals); err != nil {
+			return err
+		}
 		return tx.Model(&RideDetails{}).Where("event_id = ?", eventID).
-			Select("RouteGPXKey", "RoutePolyline").
-			Updates(&RideDetails{RouteGPXKey: key, RoutePolyline: polyline}).Error
+			Select("RouteGPXKey", "RoutePolyline", "RouteRemovals").
+			Updates(ride).Error
 	})
 	return oldKey, err
+}
+
+func (r *RideDetails) replaceRoute(key string, polyline gpx.Polyline, removals int) error {
+	if key == "" {
+		r.RouteRemovals++
+	} else if r.RouteRemovals != removals {
+		return ErrRouteRemoved
+	}
+	r.RouteGPXKey, r.RoutePolyline = key, polyline
+	return nil
 }
 
 // HasRoute reports whether the ride uses the GPX file with the given key.

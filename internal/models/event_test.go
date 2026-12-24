@@ -183,11 +183,11 @@ func TestServerControlledFieldsAreNotBound(t *testing.T) {
 	}
 
 	r := &RideDetails{}
-	body := `{"ride_type":"road","event_id":9,"EventID":9,"route_gpx_key":"k","RouteGPXKey":"k","route_polyline":[[[1,2]]],"RoutePolyline":[[[1,2]]]}`
+	body := `{"ride_type":"road","event_id":9,"EventID":9,"route_gpx_key":"k","RouteGPXKey":"k","route_polyline":[[[1,2]]],"RoutePolyline":[[[1,2]]],"route_removals":3,"RouteRemovals":3}`
 	if err := json.Unmarshal([]byte(body), r); err != nil {
 		t.Fatal(err)
 	}
-	if r.RideType != "road" || r.EventID != 0 || r.RouteGPXKey != "" || r.RoutePolyline != nil {
+	if r.RideType != "road" || r.EventID != 0 || r.RouteGPXKey != "" || r.RoutePolyline != nil || r.RouteRemovals != 0 {
 		t.Errorf("internal ride fields should not be settable by clients: %+v", r)
 	}
 }

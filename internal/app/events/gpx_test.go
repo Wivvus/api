@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wivvus/api/internal/dbtest"
 	"github.com/Wivvus/api/internal/models"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -161,10 +162,15 @@ func TestChangingGPXIsRefused(t *testing.T) {
 	}
 }
 
-// The database isn't available here, so this also shows that a file that can't
-// be stored doesn't change the ride.
+// The database doesn't allow changes here, so this also shows that a file that
+// can't be stored doesn't change the ride.
 func TestPutGPXWhenStorageFails(t *testing.T) {
-	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer models.UseDB(dbtest.Empty())()
+	uploads := 0
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		uploads++
+		w.WriteHeader(http.StatusForbidden)
+	}))
 	defer storage.Close()
 	t.Setenv("DO_SPACES_ENDPOINT", storage.URL)
 	t.Setenv("DO_SPACES_REGION", "test")
@@ -178,6 +184,25 @@ func TestPutGPXWhenStorageFails(t *testing.T) {
 	putGPX(ctx)
 	if want := `{"error":"failed to save GPX file"}`; w.Code != http.StatusInternalServerError || w.Body.String() != want {
 		t.Errorf("got %d %s, want 500 %s", w.Code, w.Body, want)
+	}
+	if uploads == 0 {
+		t.Error("the file was never sent to the storage")
+	}
+}
+
+// The file must not be received or stored if a removal couldn't be noticed later.
+func TestPutGPXWhenDatabaseFails(t *testing.T) {
+	defer models.UseDB(dbtest.Unreachable())()
+	ctx, w := gpxContext(t, "gpx", "", testGPX)
+	size := ctx.Request.ContentLength
+	ctx.Set("user", &models.User{Model: modelWithID(1)})
+	ctx.Set("event", &models.Event{Model: modelWithID(7), Sport: models.SportRide, CreatorUserID: 1, StartTime: time.Now().Add(time.Hour)})
+	putGPX(ctx)
+	if want := `{"error":"failed to save GPX file"}`; w.Code != http.StatusInternalServerError || w.Body.String() != want {
+		t.Errorf("got %d %s, want 500 %s", w.Code, w.Body, want)
+	}
+	if left, _ := io.Copy(io.Discard, ctx.Request.Body); left != size {
+		t.Errorf("%d of %d bytes were left unread", left, size)
 	}
 }
 

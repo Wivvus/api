@@ -183,10 +183,17 @@ func isCreator(ctx *gin.Context, ride *models.Event) bool {
 
 // putGPX adds or replaces the ride's GPX file. The new file is stored before the
 // ride refers to it, and the old one is deleted after, so that the ride never
-// refers to a missing file.
+// refers to a missing file. If the route is removed in the meantime, it stays removed.
 func putGPX(ctx *gin.Context) {
 	ride := ctx.MustGet("event").(*models.Event)
 	if !isCreator(ctx, ride) || rejectPast(ctx, ride) {
+		return
+	}
+	rr := models.RideDetailsRepo{}
+	removals, err := rr.RouteRemovals(ride.ID)
+	if err != nil {
+		log.Printf("failed to load the GPX route removals of ride %d: %v", ride.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save GPX file"})
 		return
 	}
 	file := receiveGPX(ctx)
@@ -199,7 +206,7 @@ func putGPX(ctx *gin.Context) {
 		return
 	}
 
-	_, err := file.Seek(0, io.SeekStart)
+	_, err = file.Seek(0, io.SeekStart)
 	key := ""
 	if err == nil {
 		key, err = storage.UploadGPX(file)
@@ -209,7 +216,7 @@ func putGPX(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save GPX file"})
 		return
 	}
-	if !replaceRoute(ctx, ride.ID, key, route.Polyline) {
+	if !replaceRoute(ctx, ride.ID, key, route.Polyline, removals) {
 		return
 	}
 	ctx.JSON(http.StatusOK, newGPXResponse(route))
@@ -219,23 +226,25 @@ func putGPX(ctx *gin.Context) {
 // because the route can show where someone lives.
 func deleteGPX(ctx *gin.Context) {
 	ride := ctx.MustGet("event").(*models.Event)
-	if !isCreator(ctx, ride) || !replaceRoute(ctx, ride.ID, "", nil) {
+	if !isCreator(ctx, ride) || !replaceRoute(ctx, ride.ID, "", nil, 0) {
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 // replaceRoute saves the ride's new GPX file, or none if the key is empty, and
-// deletes the file that is no longer used. If it returns false, an error response
-// has already been sent.
-func replaceRoute(ctx *gin.Context, rideID uint, key string, polyline gpx.Polyline) bool {
+// deletes the file that is no longer used. removals is only needed for a new file, as
+// in models.RideDetailsRepo.ReplaceRoute. If it returns false, an error response has
+// already been sent.
+func replaceRoute(ctx *gin.Context, rideID uint, key string, polyline gpx.Polyline, removals int) bool {
 	rr := models.RideDetailsRepo{}
-	oldKey, err := rr.ReplaceRoute(rideID, key, polyline)
+	oldKey, err := rr.ReplaceRoute(rideID, key, polyline, removals)
 	notFound := errors.Is(err, gorm.ErrRecordNotFound)
+	removed := errors.Is(err, models.ErrRouteRemoved)
 	if err != nil && key != "" {
 		// If the connection was lost, the change may have been saved even so.
 		saved, checkErr := false, error(nil)
-		if !notFound {
+		if !notFound && !removed {
 			saved, checkErr = rr.HasRoute(rideID, key)
 		}
 		switch {
@@ -249,6 +258,10 @@ func replaceRoute(ctx *gin.Context, rideID uint, key string, polyline gpx.Polyli
 	}
 	if notFound {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return false
+	}
+	if removed {
+		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return false
 	}
 	if err != nil {
