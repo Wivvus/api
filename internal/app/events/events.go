@@ -32,6 +32,7 @@ func create(ctx *gin.Context) {
 		models.Event
 		Options        []string `json:"options"`
 		StartTimeLocal string   `json:"start_time_local"`
+		CreationKey    *string  `json:"creation_key"`
 	}
 	if err := ctx.ShouldBindJSON(&body); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -50,15 +51,29 @@ func create(ctx *gin.Context) {
 		return
 	}
 
+	if err := models.ValidateCreationKey(body.CreationKey); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
 	body.Event.CreatorUserID = user.ID
+	body.Event.CreationKey = body.CreationKey
 
 	er := models.EventRepo{}
-	if err := er.CreateRun(&body.Event, body.Options); err != nil {
+	created, err := er.CreateRun(&body.Event, body.Options)
+	var repeatErr models.RepeatError
+	if errors.As(err, &repeatErr) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": repeatErr.Error()})
+		return
+	}
+	if err != nil {
 		log.Printf("failed to create run for user %d: %v", user.ID, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save run"})
 		return
 	}
-	metrics.EventCreated(user.ID, body.Event.ID)
+	if created {
+		metrics.EventCreated(user.ID, body.Event.ID)
+	}
 
 	ctx.JSON(http.StatusOK, gin.H{
 		"success": true,

@@ -27,6 +27,11 @@ go build -o /tmp/wivvus-api ./cmd/api/ && source wivvus.env && /tmp/wivvus-api
 # Build check only:
 go build ./...
 
+# Tests. Those that need a real Postgres are skipped unless TEST_PG_DSN is set;
+# use a local database, in which each test creates and deletes its own schema:
+go test ./...
+TEST_PG_DSN="host=localhost user=postgres password=mypassword dbname=wivvus sslmode=disable" go test ./...
+
 # Start Postgres via podman (if not already running):
 make start-postgres
 ```

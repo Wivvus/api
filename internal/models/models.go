@@ -53,13 +53,19 @@ func ConnectDB(dsn string) {
 	}
 
 	// Migrate the schema
-	db.AutoMigrate(&User{})
-	db.AutoMigrate(&Event{})
-	db.AutoMigrate(&Attendance{})
-	db.AutoMigrate(&EmailVerificationToken{})
-	db.AutoMigrate(&Rating{})
-	db.AutoMigrate(&EventOption{})
-	db.AutoMigrate(&PinAddress{})
+	for _, model := range []any{
+		&User{},
+		&Event{},
+		&Attendance{},
+		&EmailVerificationToken{},
+		&Rating{},
+		&EventOption{},
+		&PinAddress{},
+	} {
+		if err := db.AutoMigrate(model); err != nil {
+			log.Printf("failed to migrate %T: %v", model, err)
+		}
+	}
 
 	BackfillEventTimezones()
 }
