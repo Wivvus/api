@@ -157,6 +157,7 @@ const (
 	ErrRepeatDeleted RepeatError = "this event was already created, and has since been deleted"
 	ErrRepeatStarted RepeatError = "this event was already created, and has since started"
 	ErrRepeatEdited  RepeatError = "this event was already created, and has since been edited"
+	ErrRepeatSport   RepeatError = "this event was already created, for another sport"
 )
 
 // Create saves a new event with its options, and marks its creator as attending.
@@ -203,6 +204,8 @@ func repeatCreate(tx *gorm.DB, event *Event, update func() error) error {
 		return err
 	}
 	switch {
+	case existing.Sport != event.Sport:
+		return ErrRepeatSport
 	case existing.DeletedAt.Valid:
 		return ErrRepeatDeleted
 	case existing.StartTime.Before(time.Now()):

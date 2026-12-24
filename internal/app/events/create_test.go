@@ -15,10 +15,11 @@ import (
 
 const testKey = "0123456789abcdef"
 
-func createRun(ctx *gin.Context) { create(ctx, models.SportRun) }
+func createRun(ctx *gin.Context)  { create(ctx, models.SportRun) }
+func createRide(ctx *gin.Context) { create(ctx, models.SportRide) }
 
-// updateRun does what the router does before calling update.
-func updateRun(ctx *gin.Context) {
+// updateSaved does what the router does before calling update.
+func updateSaved(ctx *gin.Context) {
 	er := models.EventRepo{}
 	event, err := er.FindByID(ctx.Param("id"))
 	if err != nil {
@@ -28,12 +29,12 @@ func updateRun(ctx *gin.Context) {
 	update(ctx)
 }
 
-// send calls a handler as user 1 with a valid run, plus the given JSON fields.
+// send calls a handler as user 1 with a valid run or ride, plus the given JSON fields.
 func send(handler gin.HandlerFunc, id, fields string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(w)
-	body := `{"name":"Hill reps","start_time_local":"2099-06-01T09:00","location":{"lat":51.5,"long":-0.1}` + fields + `}`
+	body := `{"name":"Hill reps","start_time_local":"2099-06-01T09:00","location":{"lat":51.5,"long":-0.1},"ride":{"ride_type":"road"}` + fields + `}`
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(body))
 	ctx.Params = gin.Params{{Key: "id", Value: id}}
 	ctx.Set("user", &models.User{Model: gorm.Model{ID: 1}})
@@ -54,13 +55,20 @@ func TestCreateChecksKey(t *testing.T) {
 		`,"creation_key":"` + testKey + `!"`: http.StatusBadRequest,
 	}
 	for fields, status := range tests {
-		if w := send(createRun, "", fields); w.Code != status {
-			t.Errorf("%q: status = %d, want %d (%s)", fields, w.Code, status, w.Body)
+		for sport, handler := range map[string]gin.HandlerFunc{"run": createRun, "ride": createRide} {
+			if w := send(handler, "", fields); w.Code != status {
+				t.Errorf("%s %q: status = %d, want %d (%s)", sport, fields, w.Code, status, w.Body)
+			}
 		}
 	}
 }
 
 func TestRepeatedCreate(t *testing.T) {
+	t.Run("run", func(t *testing.T) { testRepeatedCreate(t, createRun, createRide) })
+	t.Run("ride", func(t *testing.T) { testRepeatedCreate(t, createRide, createRun) })
+}
+
+func testRepeatedCreate(t *testing.T, create, createOther gin.HandlerFunc) {
 	dsn := dbtest.PostgresDSN(t)
 	defer models.UseDB(nil)()
 	models.ConnectDB(dsn)
@@ -74,8 +82,8 @@ func TestRepeatedCreate(t *testing.T) {
 		}
 		return body.Event.ID.String()
 	}
-	first := send(createRun, "", key)
-	again := send(createRun, "", key)
+	first := send(create, "", key)
+	again := send(create, "", key)
 	if id(first) != id(again) || first.Body.String() != again.Body.String() {
 		t.Errorf("responses differ: %s and %s", first.Body, again.Body)
 	}
@@ -83,11 +91,15 @@ func TestRepeatedCreate(t *testing.T) {
 		t.Errorf("response includes the key: %s", first.Body)
 	}
 
+	if w := send(createOther, "", key); w.Code != http.StatusConflict {
+		t.Errorf("the other sport: status = %d: %s", w.Code, w.Body)
+	}
+
 	// Updating ignores keys, so the original one still finds the run.
-	if w := send(updateRun, id(first), `,"creation_key":"another-key-0123"`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "0123") {
+	if w := send(updateSaved, id(first), `,"creation_key":"another-key-0123"`); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "0123") {
 		t.Errorf("update: status = %d: %s", w.Code, w.Body)
 	}
-	w := send(createRun, "", key)
+	w := send(create, "", key)
 	if want := `{"error":"` + models.ErrRepeatEdited.Error() + `"}`; w.Code != http.StatusConflict || w.Body.String() != want {
 		t.Errorf("repeat after an edit: status = %d, body = %s, want 409 %s", w.Code, w.Body, want)
 	}

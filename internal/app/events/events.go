@@ -92,14 +92,12 @@ func create(ctx *gin.Context, sport string) {
 	if body == nil {
 		return
 	}
-	if sport == models.SportRun {
-		if err := models.ValidateCreationKey(body.CreationKey); err != nil {
-			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-		body.Event.CreationKey = body.CreationKey
+	if err := models.ValidateCreationKey(body.CreationKey); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 	body.Event.CreatorUserID = user.ID
+	body.Event.CreationKey = body.CreationKey
 
 	er := models.EventRepo{}
 	created, err := er.Create(&body.Event, body.Ride, body.Options)
