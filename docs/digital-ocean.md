@@ -95,7 +95,7 @@ On the **Environment Variables** screen, add the following. Mark sensitive value
 | `SMTP_PASSWORD` | Your Gmail App Password | Yes |
 | `SMTP_FROM` | Your Gmail address | No |
 | `APP_URL` | Your frontend URL e.g. `https://wivvus.com` | No |
-| `ALLOWED_ORIGINS` | Your frontend URL e.g. `https://wivvus.com` | No |
+| `ALLOWED_ORIGINS` | Your frontend URL e.g. `https://wivvus.com`. Separate several with commas, without spaces. Each sport site that is switched on must be here too; see `docs/sport-sites.md` in the web repository | No |
 | `GEOCODER_URL` | Optional: looks up the addresses of runs and rides, e.g. `https://nominatim.openstreetmap.org`. See `CLAUDE.md` | No |
 
 ### Finding database connection details

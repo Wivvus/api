@@ -63,6 +63,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - Never expose GORM model fields (like `DeletedAt`) directly in API responses
 
 **Auth flow:**
+- Only the `Authorization` header counts. The web app keeps the login in a cookie for wivvus.com and its subdomains, which browsers can send here too: never accept it, as other websites could then make requests as the user
 - Two token types share `AuthRequired()`: local JWT (`X-Auth-Provider: local` header) and Google OIDC tokens
 - Google tokens are verified via `go-oidc` against `accounts.google.com`; the `verifier` is initialised once at startup
 - Google OAuth2 code exchange: `POST /auth/google/code` with `{code, redirect_uri}` — exchanges for id_token then verifies it
