@@ -41,6 +41,7 @@ type eventBody struct {
 	Ride           *models.RideDetails `json:"ride"` // rides only
 	Options        []string            `json:"options"`
 	StartTimeLocal string              `json:"start_time_local"`
+	CreationKey    *string             `json:"creation_key"` // only used when creating
 }
 
 // bindEvent reads and validates an event of the given sport from the request.
@@ -91,15 +92,30 @@ func create(ctx *gin.Context, sport string) {
 	if body == nil {
 		return
 	}
+	if sport == models.SportRun {
+		if err := models.ValidateCreationKey(body.CreationKey); err != nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		body.Event.CreationKey = body.CreationKey
+	}
 	body.Event.CreatorUserID = user.ID
 
 	er := models.EventRepo{}
-	if err := er.Create(&body.Event, body.Ride, body.Options); err != nil {
+	created, err := er.Create(&body.Event, body.Ride, body.Options)
+	var repeatErr models.RepeatError
+	if errors.As(err, &repeatErr) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": repeatErr.Error()})
+		return
+	}
+	if err != nil {
 		log.Printf("failed to create %s for user %d: %v", sport, user.ID, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + sport})
 		return
 	}
-	metrics.EventCreated(user.ID, body.Event.ID, sport)
+	if created {
+		metrics.EventCreated(user.ID, body.Event.ID, sport)
+	}
 
 	ctx.JSON(http.StatusOK, gin.H{
 		"success": true,

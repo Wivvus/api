@@ -1,7 +1,9 @@
 package models
 
 import (
+	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"gorm.io/gorm"
@@ -45,8 +47,11 @@ type Event struct {
 	PaceMinKm     float64   `json:"pace_min_km"`
 	AllPaces      bool      `json:"all_paces"`
 	Location      Location  `json:"location" gorm:"embedded"`
-	CreatorUserID uint      `json:"creator_id"`
+	CreatorUserID uint      `json:"creator_id" gorm:"uniqueIndex:idx_events_creation_key,priority:1"`
 	Timezone      string    `json:"timezone"`
+	// CreationKey identifies the form that the event was created from, so that a
+	// repeated request doesn't create it again. Nil if the client sent no key.
+	CreationKey *string `json:"-" gorm:"size:64;uniqueIndex:idx_events_creation_key,priority:2"`
 }
 
 type EventAPIDecorator struct {
@@ -142,13 +147,36 @@ func (e *EventRepo) FindByID(id string) (*Event, error) {
 	return event, nil
 }
 
-// Create saves a new event with its options, and marks its creator as
-// attending. ride is only used for rides; pass nil for runs. Either everything
-// is saved or nothing is.
-func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(event).Error; err != nil {
-			return err
+// RepeatError means that an event was already created with the same creation key,
+// but can no longer be changed by creating it again. It is safe to send to the client.
+type RepeatError string
+
+func (e RepeatError) Error() string { return string(e) }
+
+const (
+	ErrRepeatDeleted RepeatError = "this event was already created, and has since been deleted"
+	ErrRepeatStarted RepeatError = "this event was already created, and has since started"
+	ErrRepeatEdited  RepeatError = "this event was already created, and has since been edited"
+)
+
+// Create saves a new event with its options, and marks its creator as attending.
+// ride is only used for rides; pass nil for runs. If the creator already has an
+// event with the same creation key, that one is updated instead and created is
+// false, or a RepeatError is returned. Either everything is saved or nothing is.
+func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) (created bool, err error) {
+	err = db.Transaction(func(tx *gorm.DB) error {
+		insert := tx
+		if event.CreationKey != nil {
+			// If the same key is being saved at the same time, this waits for that
+			// transaction, and only inserts the event if it is rolled back.
+			insert = tx.Clauses(clause.OnConflict{DoNothing: true})
+		}
+		result := insert.Create(event)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return repeatCreate(tx, event, func() error { return updateEvent(tx, event, ride, options) })
 		}
 		if event.Sport == SportRide {
 			if err := saveRideDetails(tx, event.ID, ride); err != nil {
@@ -158,8 +186,37 @@ func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) er
 		if err := replaceOptions(tx, event.ID, options); err != nil {
 			return err
 		}
+		created = true
 		return attend(tx, event.ID, event.CreatorUserID, nil)
 	})
+	return created && err == nil, err
+}
+
+// repeatCreate points event at the one already created with its key, and calls
+// update to save its details there. Attendance is left alone, as the creator may
+// have dropped out since.
+func repeatCreate(tx *gorm.DB, event *Event, update func() error) error {
+	existing := &Event{}
+	err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+		First(existing, "creator_user_id = ? AND creation_key = ?", event.CreatorUserID, event.CreationKey).Error
+	if err != nil {
+		return err
+	}
+	switch {
+	case existing.DeletedAt.Valid:
+		return ErrRepeatDeleted
+	case existing.StartTime.Before(time.Now()):
+		return ErrRepeatStarted
+	case !existing.UpdatedAt.Equal(existing.CreatedAt):
+		// A browser can resend a request late, which must not undo the edit.
+		return ErrRepeatEdited
+	}
+	event.Model = existing.Model
+	if err := update(); err != nil {
+		return err
+	}
+	// Repeats don't count as edits.
+	return tx.Model(event).UpdateColumn("updated_at", existing.CreatedAt).Error
 }
 
 // Update saves changes to an existing event and its options, and refreshes
@@ -169,24 +226,28 @@ func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) er
 // longer exists.
 func (e *EventRepo) Update(event *Event, ride *RideDetails, options []string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		// Columns are listed because GORM otherwise skips zero values.
-		result := tx.Model(event).
-			Clauses(clause.Returning{}).
-			Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
-			Updates(event)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		if event.Sport == SportRide {
-			if err := saveRideDetails(tx, event.ID, ride); err != nil {
-				return err
-			}
-		}
-		return replaceOptions(tx, event.ID, options)
+		return updateEvent(tx, event, ride, options)
 	})
+}
+
+func updateEvent(tx *gorm.DB, event *Event, ride *RideDetails, options []string) error {
+	// Columns are listed because GORM otherwise skips zero values.
+	result := tx.Model(event).
+		Clauses(clause.Returning{}).
+		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
+		Updates(event)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	if event.Sport == SportRide {
+		if err := saveRideDetails(tx, event.ID, ride); err != nil {
+			return err
+		}
+	}
+	return replaceOptions(tx, event.ID, options)
 }
 
 // Filters narrows an event listing. The pace filters only affect runs, and the
@@ -285,6 +346,16 @@ func ValidateEvent(e *Event, ride *RideDetails) error {
 	default:
 		return fmt.Errorf("sport must be one of run, ride")
 	}
+}
+
+var creationKeyFormat = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
+
+// ValidateCreationKey checks a creation key sent by a client. Nil means that none was sent.
+func ValidateCreationKey(key *string) error {
+	if key != nil && !creationKeyFormat.MatchString(*key) {
+		return errors.New("creation_key must be 16 to 64 letters, digits, hyphens or underscores")
+	}
+	return nil
 }
 
 func (e *EventRepo) EventsForRatingReminder() Events {
