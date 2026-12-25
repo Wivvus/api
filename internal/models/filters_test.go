@@ -45,7 +45,7 @@ func TestApplyFilters(t *testing.T) {
 	}
 	for _, c := range cases {
 		sql := filterSQL(t, c.filters)
-		for _, w := range append(c.want, "start_time >= ", `"events"."deleted_at" IS NULL`) {
+		for _, w := range append(c.want, "start_time >= ", "ORDER BY events.start_time, events.id", `"events"."deleted_at" IS NULL`) {
 			if !strings.Contains(sql, w) {
 				t.Errorf("%s: missing %q in %s", c.name, w, sql)
 			}

@@ -267,6 +267,8 @@ type Filters struct {
 	DateFrom  *time.Time
 }
 
+// applyFilters limits a listing to the upcoming events that match the filters,
+// soonest first. Events that start at the same time are in order of ID.
 func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 	now := time.Now()
 	start := now
@@ -301,7 +303,7 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 	if f.RideType != "" {
 		q = q.Where("sport <> ? OR ride_type = ?", SportRide, f.RideType)
 	}
-	return q
+	return q.Order("events.start_time, events.id")
 }
 
 func (e *EventRepo) All(f Filters) (Events, error) {
