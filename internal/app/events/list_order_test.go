@@ -18,6 +18,10 @@ func TestListsSoonestFirst(t *testing.T) {
 	dsn := dbtest.PostgresDSN(t)
 	defer models.UseDB(nil)()
 	models.ConnectDB(dsn)
+	ur := models.UserRepo{}
+	if err := ur.Create(&models.User{OauthID: "google-id"}); err != nil {
+		t.Fatal(err)
+	}
 
 	er := models.EventRepo{}
 	// IDs count down, so that tied events aren't in order of ID just because they

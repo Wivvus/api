@@ -72,6 +72,10 @@ func testRepeatedCreate(t *testing.T, create, createOther gin.HandlerFunc) {
 	dsn := dbtest.PostgresDSN(t)
 	defer models.UseDB(nil)()
 	models.ConnectDB(dsn)
+	ur := models.UserRepo{}
+	if err := ur.Create(&models.User{OauthID: "google-id"}); err != nil {
+		t.Fatal(err)
+	}
 	const key = `,"creation_key":"` + testKey + `"`
 
 	id := func(w *httptest.ResponseRecorder) string {

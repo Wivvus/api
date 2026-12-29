@@ -25,10 +25,11 @@ const (
 	maxSearchLength  = 100
 )
 
-// ConfigureAdminRouter adds the routes that let admins manage everyone's events. The group
+// ConfigureAdminRouter adds the routes that let admins manage all events and users. The group
 // must only let admins through.
 func ConfigureAdminRouter(admin *gin.RouterGroup) {
 	admin.GET("/events", adminList)
+	configureAdminUserRouter(admin)
 	for _, sport := range []string{models.SportRun, models.SportRide} {
 		event := middleware.EventRequired(sport)
 		admin.PUT("/"+sport+"/:id", event, adminUpdate)
@@ -40,8 +41,43 @@ func ConfigureAdminRouter(admin *gin.RouterGroup) {
 }
 
 type adminListQuery struct {
-	filters       models.AdminEventFilters
-	page, perPage int
+	filters models.AdminEventFilters
+	adminPaging
+}
+
+type adminPaging struct{ page, perPage int }
+
+func (p adminPaging) offset() int { return (p.page - 1) * p.perPage }
+
+func parseAdminPaging(params url.Values) (adminPaging, error) {
+	p := adminPaging{page: 1, perPage: adminPageSize}
+	if value := params.Get("page"); value != "" {
+		page, err := strconv.ParseUint(value, 10, 31)
+		if err != nil || page == 0 {
+			return p, errors.New("page must be a positive number")
+		}
+		p.page = int(page)
+	}
+	if value := params.Get("per_page"); value != "" {
+		perPage, err := strconv.ParseUint(value, 10, 31)
+		if err != nil || perPage == 0 || perPage > maxAdminPageSize {
+			return p, fmt.Errorf("per_page must be between 1 and %d", maxAdminPageSize)
+		}
+		p.perPage = int(perPage)
+	}
+	return p, nil
+}
+
+// parseAdminSearch checks the text to search for, which clients send as q, and trims it.
+func parseAdminSearch(q string) (string, error) {
+	q = strings.TrimSpace(q)
+	if !utf8.ValidString(q) || strings.ContainsRune(q, 0) {
+		return "", errors.New("q must be text")
+	}
+	if utf8.RuneCountInString(q) > maxSearchLength {
+		return "", fmt.Errorf("q must be %d characters or fewer", maxSearchLength)
+	}
+	return q, nil
 }
 
 func parseAdminListQuery(rawQuery string) (*adminListQuery, error) {
@@ -50,14 +86,9 @@ func parseAdminListQuery(rawQuery string) (*adminListQuery, error) {
 	if err != nil {
 		return nil, errors.New("invalid query")
 	}
-	q := &adminListQuery{page: 1, perPage: adminPageSize}
-
-	q.filters.Search = strings.TrimSpace(params.Get("q"))
-	if !utf8.ValidString(q.filters.Search) || strings.ContainsRune(q.filters.Search, 0) {
-		return nil, errors.New("q must be text")
-	}
-	if utf8.RuneCountInString(q.filters.Search) > maxSearchLength {
-		return nil, fmt.Errorf("q must be %d characters or fewer", maxSearchLength)
+	q := &adminListQuery{}
+	if q.filters.Search, err = parseAdminSearch(params.Get("q")); err != nil {
+		return nil, err
 	}
 
 	switch sport := params.Get("sport"); sport {
@@ -78,19 +109,18 @@ func parseAdminListQuery(rawQuery string) (*adminListQuery, error) {
 		}
 	}
 
-	if value := params.Get("page"); value != "" {
-		page, err := strconv.ParseUint(value, 10, 31)
-		if err != nil || page == 0 {
-			return nil, errors.New("page must be a positive number")
+	for name, id := range map[string]*uint{"organiser": &q.filters.OrganiserID, "attendee": &q.filters.AttendeeID} {
+		if value := params.Get(name); value != "" {
+			parsed, err := strconv.ParseUint(value, 10, 63)
+			if err != nil || parsed == 0 {
+				return nil, fmt.Errorf("%s must be the ID of a user", name)
+			}
+			*id = uint(parsed)
 		}
-		q.page = int(page)
 	}
-	if value := params.Get("per_page"); value != "" {
-		perPage, err := strconv.ParseUint(value, 10, 31)
-		if err != nil || perPage == 0 || perPage > maxAdminPageSize {
-			return nil, fmt.Errorf("per_page must be between 1 and %d", maxAdminPageSize)
-		}
-		q.perPage = int(perPage)
+
+	if q.adminPaging, err = parseAdminPaging(params); err != nil {
+		return nil, err
 	}
 	return q, nil
 }
@@ -102,7 +132,7 @@ func adminList(ctx *gin.Context) {
 		return
 	}
 	er := models.EventRepo{}
-	events, total, err := er.ForAdmin(q.filters, q.perPage, (q.page-1)*q.perPage)
+	events, total, err := er.ForAdmin(q.filters, q.perPage, q.offset())
 	if err != nil {
 		log.Printf("failed to list events for an admin: %v", err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load events"})

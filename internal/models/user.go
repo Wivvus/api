@@ -5,10 +5,15 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
 	UserExists = errors.New("User already exists")
+
+	// ErrUserDeleted means that someone's account was deleted while they were doing something.
+	// It is safe to send to the client.
+	ErrUserDeleted = errors.New("User not found")
 )
 
 type User struct {
@@ -99,13 +104,15 @@ func (u *UserRepo) FindByEmail(email string) *User {
 }
 
 // Create saves a user who signs in with Google. If there is one already, it returns
-// UserExists and updates whether Google confirms the stored email address, which stays
-// the same when the one of the Google account changes.
+// UserExists and updates whether Google confirms the stored email address. The stored
+// name and email address stay the same when those of the Google account change; user gets the
+// stored name, but keeps the email address of the Google account.
 func (u *UserRepo) Create(user *User) error {
 	existing := &User{}
 	err := db.Where("oauth_id = ?", user.OauthID).First(existing).Error
 	if err == nil {
 		user.Model = existing.Model
+		user.Name = existing.Name // an admin may have changed it
 		user.AvatarURL = existing.AvatarURL
 		user.GoogleEmailConfirmed = user.GoogleEmailConfirmed && SameEmail(user.Email, existing.Email)
 		if user.GoogleEmailConfirmed != existing.GoogleEmailConfirmed {
@@ -154,15 +161,58 @@ func (u *UserRepo) UpsertLocalPassword(email string, hash string, name string) (
 // events' stored GPX files, which are no longer used and should be deleted.
 func (u *UserRepo) Delete(userID uint) (gpxKeys []string, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", userID).Delete(&Attendance{}).Error; err != nil {
+		if _, _, err := lockUserAndEvents(tx, userID); errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil // it is already gone
+		} else if err != nil {
 			return err
 		}
-		if gpxKeys, err = deleteEvents(tx, "creator_user_id = ?", userID); err != nil {
-			return err
-		}
-		return tx.Delete(&User{}, userID).Error
+		gpxKeys, err = deleteUser(tx, userID)
+		return err
 	})
 	return gpxKeys, err
+}
+
+// lockUserAndEvents loads a user and their events, to delete them with deleteUser. It returns
+// gorm.ErrRecordNotFound if the user no longer exists.
+//
+// To avoid deadlocks, every transaction locks at most one user, then events, and then
+// attendances. Someone who is creating or joining an event locks themselves with keepUser. So
+// they have either finished once the user and events are locked here, and are found, or they
+// find that the user or event is gone.
+func lockUserAndEvents(tx *gorm.DB, userID uint) (user *User, events Events, err error) {
+	if user, err = lockUser(tx, userID); err != nil {
+		return nil, nil, err
+	}
+	err = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("creator_user_id = ?", userID).Order("id").Find(&events).Error
+	return user, events, err
+}
+
+// deleteUser does the work of Delete, after lockUserAndEvents.
+func deleteUser(tx *gorm.DB, userID uint) (gpxKeys []string, err error) {
+	if err := tx.Where("user_id = ?", userID).Delete(&Attendance{}).Error; err != nil {
+		return nil, err
+	}
+	if gpxKeys, err = deleteEvents(tx, "creator_user_id = ?", userID); err != nil {
+		return nil, err
+	}
+	return gpxKeys, tx.Delete(&User{}, userID).Error
+}
+
+// lockUser loads a user for a change. Other changes to them wait until the transaction ends.
+func lockUser(tx *gorm.DB, userID uint) (*User, error) {
+	user := &User{}
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(user, "id = ?", userID).Error
+	return user, err
+}
+
+// keepUser stops a user from being deleted until the transaction ends. If they are being
+// deleted, it waits and then returns ErrUserDeleted.
+func keepUser(tx *gorm.DB, userID uint) error {
+	err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&User{}, "id = ?", userID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrUserDeleted
+	}
+	return err
 }
 
 func (u *UserRepo) UpdateAvatar(userID uint, url string) error {

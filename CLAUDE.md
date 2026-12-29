@@ -49,7 +49,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 |---------|---------------|
 | `app/` | Wires together sub-routers from `auth`, `events`, `ratings`, and has the `/admin` group |
 | `app/auth/` | `/auth/*` and `/user/*` routes — registration, login, Google OAuth, avatar upload, password management |
-| `app/events/` | `/run/*`, `/ride/*` and `/events` routes — CRUD, attend/drop, attendees list. `admin.go` has the admin routes for events |
+| `app/events/` | `/run/*`, `/ride/*` and `/events` routes — CRUD, attend/drop, attendees list. `admin.go` has the admin routes for events, and `admin_users.go` those for users |
 | `app/ratings/` | `/event/:id/rate`, `/event/:id/ratings`, `/user/:id/ratings` |
 | `models/` | GORM models + repo structs. `ConnectDB` runs `AutoMigrate`. Single package-level `db *gorm.DB` shared by all repos. |
 | `middleware/` | `AuthRequired()` — verifies local JWT or Google OIDC token; sets `"user"` in gin context. `AdminRequired()` — goes after it on every admin route. `InitAuth` must be called at startup with `GOOGLE_OAUTH_CLIENT_ID`. |
@@ -75,6 +75,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - Google OAuth2 code exchange: `POST /auth/google/code` with `{code, redirect_uri}` — exchanges for id_token then verifies it
 - On first Google login after using a profile picture URL, the avatar is asynchronously copied to DO Spaces
 - A Google account whose email address Google hasn't confirmed can't sign in
+- The name of a Google account is only used for a new user. After that the stored name counts, also in the token, as an admin may have changed it
 
 **Admin access:**
 - Admins are the accounts with an email address in `ADMIN_EMAILS`, if it is confirmed (`User.EmailConfirmed`)
@@ -83,17 +84,25 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - An account that is linked to Google counts from the next sign-in with Google after the API knows about confirmed addresses, and for as long as the address of the Google account is the one stored here. Setting a password doesn't change that
 
 **Managing events as an admin** (`app/events/admin.go`, `models/admin_event.go`):
-- `GET /admin/events` lists all events in pages, with `q`, `sport`, `date_from`, `date_to`, `page` and `per_page`. Dates are days on the event's own calendar. It must not return email addresses
+- `GET /admin/events` lists all events in pages, with `q`, `sport`, `date_from`, `date_to`, `page` and `per_page`. Dates are days on the event's own calendar. It must not return email addresses. `organiser` and `attendee` take a user's ID; `attendee` leaves out the events that they organise themselves
 - `PUT` and `DELETE /admin/run/:id` and `/admin/ride/:id`, and `PUT` and `DELETE /admin/ride/:id/gpx`, also work for past events. The ordinary routes are only for the organiser, also when an admin uses them
 - An edit can't change the organiser, sport or ID, and the start time must be in the future unless it stays the same
 - Deleting an upcoming event emails its organiser and everyone attending, one email per address. Edits, and deleting a past event, email nobody
 - `Attend` locks the event, so that nobody can join while it is being deleted and miss the email
 
+**Managing users as an admin** (`app/events/admin_users.go`, `models/admin_user.go`):
+- `POST /admin/users/search` lists all users in pages, with `page` and `per_page` in the address. The search is `q` in the body, because the address of each request is logged and people search by email address. Keep email addresses out of addresses and logs
+- `GET /admin/user/:id` has the user and what deleting them affects. `PUT` changes only the name, with the rules for signing up. `logins` says what the account has (`password`, `google`), which `Provider` doesn't. Never return the hash or Google ID
+- `DELETE /admin/user/:id` does the same as deleting your own account, and also emails the user and everyone attending about each of the user's upcoming events, as when an admin deletes the event. Deleting your own account emails nobody. An admin can't delete their own account here
+- The ratings that a deleted user gave stay visible, with their name
+
+**Locks:** to avoid deadlocks, a transaction locks at most one user, then events, then attendances (`deleteUser`). Anything that adds an event or attendance calls `keepUser` first, so that a user who is being deleted leaves nothing behind.
+
 **Record of admin changes:** the `admin_actions` table (`models.AdminAction`). There is no page to view it.
 - Save it with `recordAdminAction` in the same transaction as the change, so that a change that can't be recorded isn't made. An edit that changes nothing isn't recorded
 - `created_at`; `admin_user_id`, `admin_name` and `admin_email` as they were at the time, as the account may be deleted later
-- `action` (`edit` or `delete`), `target_kind` (`run` or `ride`; other kinds can be added), `target_id`, and `target_name` from before the change
-- `changes`: JSON with only the changed fields, such as `{"name": {"old": "Hills", "new": "Flat"}}`. A GPX route is only `{"gpx_route": "added"}`, `"replaced"` or `"removed"`. Never put a route, its file key, or who attends in it
+- `action` (`edit` or `delete`), `target_kind` (`run`, `ride` or `user`; other kinds can be added), `target_id`, and `target_name` from before the change
+- `changes`: JSON with only the changed fields, such as `{"name": {"old": "Hills", "new": "Flat"}}`. A GPX route is only `{"gpx_route": "added"}`, `"replaced"` or `"removed"`. For a deleted user it is the `events` deleted with them, each with `id`, `sport` and `name`. Never put a route, its file key, a user's email address, or who attends in it
 
 **Database:**
 - PostgreSQL via GORM

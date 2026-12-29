@@ -2,6 +2,7 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -245,6 +246,58 @@ func TestChangedGoogleAddress(t *testing.T) {
 	t.Setenv("ADMIN_EMAILS", "zoe@example.com")
 	_, token = a.signInWithGoogle(jwt.MapClaims{"email": "Zoe@example.com"})
 	a.check("changed back", "local", token, allowed)
+}
+
+func TestGoogleSignInKeepsTheNameThatAnAdminGave(t *testing.T) {
+	a := newAdminTest(t)
+	id, _ := a.signInWithGoogle(nil)
+	ur := &models.UserRepo{}
+	if _, err := ur.RenameAsAdmin(&models.User{Name: "Yan"}, id, "Zoe Smith"); err != nil {
+		t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		"/auth/google":      `{"id_token":"` + a.google(nil) + `"}`,
+		"/auth/google/code": `{"code":"code","redirect_uri":"https://example.com"}`,
+	} {
+		w := httptest.NewRecorder()
+		a.r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		var response struct {
+			Token string
+			User  models.UserAPIDecorator
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s: got %d %s, want 200", path, w.Code, w.Body)
+		}
+		claims, err := tokens.Verify(response.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if user := response.User; user.ID != id || user.Name != "Zoe Smith" || user.Email != "zoe@example.com" || claims.Name != "Zoe Smith" || claims.Email != "zoe@example.com" {
+			t.Errorf("%s: got %+v with a token for %s (%s)", path, user, claims.Name, claims.Email)
+		}
+	}
+	if user, err := ur.Lookup(fmt.Sprint(id)); err != nil || user.Name != "Zoe Smith" {
+		t.Errorf("saved %+v, %v", user, err)
+	}
+}
+
+func TestLoginsStopWorkingWhenAnAdminDeletesTheAccount(t *testing.T) {
+	a := newAdminTest(t)
+	id, google := a.signInWithGoogle(nil)
+	_, linked := a.setPassword("zoe@example.com")
+	_, password := a.logIn("zoe@example.com")
+	ur := &models.UserRepo{}
+	if _, err := ur.DeleteAsAdmin(&models.User{Name: "Yan"}, id); err != nil {
+		t.Fatal(err)
+	}
+	for name, token := range map[string]string{"Google": google, "setting a password": linked, "password": password} {
+		a.check(name, "local", token, http.StatusUnauthorized)
+	}
+	w := httptest.NewRecorder()
+	a.r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(`{"email":"zoe@example.com","password":"`+testPassword+`"}`)))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("logging in again: got %d %s, want 401", w.Code, w.Body)
+	}
 }
 
 func TestDeletedGoogleAccount(t *testing.T) {

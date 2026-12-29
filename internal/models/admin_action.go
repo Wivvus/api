@@ -28,11 +28,11 @@ type AdminAction struct {
 	AdminName   string `gorm:"not null"`
 	AdminEmail  string `gorm:"not null"`
 	Action      string `gorm:"not null"` // one of the constants above
-	TargetKind  string `gorm:"not null"` // for events, their sport
+	TargetKind  string `gorm:"not null"` // "user", or for events their sport
 	TargetID    uint   `gorm:"not null"`
 	TargetName  string `gorm:"not null"` // before the change
-	// Changes holds only what changed. It must not say who attends an event, or hold a GPX
-	// route or its key.
+	// Changes holds only what changed, and the events that were deleted along with a user. It
+	// must not say who attends an event, or hold a user's email address, or a GPX route or its key.
 	Changes AdminChanges `gorm:"type:jsonb;serializer:json"`
 }
 
@@ -45,15 +45,15 @@ type AdminChange struct {
 	New any `json:"new"`
 }
 
-func recordAdminAction(tx *gorm.DB, admin *User, action string, event *Event, changes AdminChanges) error {
+func recordAdminAction(tx *gorm.DB, admin *User, action, kind string, id uint, name string, changes AdminChanges) error {
 	return tx.Create(&AdminAction{
 		AdminUserID: admin.ID,
 		AdminName:   admin.Name,
 		AdminEmail:  admin.Email,
 		Action:      action,
-		TargetKind:  event.Sport,
-		TargetID:    event.ID,
-		TargetName:  event.Name,
+		TargetKind:  kind,
+		TargetID:    id,
+		TargetName:  name,
 		Changes:     changes,
 	}).Error
 }

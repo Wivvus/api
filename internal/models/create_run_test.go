@@ -37,7 +37,8 @@ func TestCreationKeyIsNotInJSON(t *testing.T) {
 	}
 }
 
-// connectPostgres makes the repos use an empty Postgres schema during the test.
+// connectPostgres makes the repos use a Postgres schema during the test, which only has
+// users 1 and 2.
 func connectPostgres(t *testing.T) {
 	dsn := dbtest.PostgresDSN(t)
 	restore := UseDB(nil)
@@ -47,6 +48,9 @@ func connectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(20)
+	if err := db.Create([]*User{{Name: "One"}, {Name: "Two"}}).Error; err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
 		sqlDB.Close()
 		restore()

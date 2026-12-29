@@ -159,7 +159,7 @@ func (r *RideDetailsRepo) changeRoute(admin *User, eventID uint, key string, pol
 		} else if key == "" {
 			change = routeRemoved
 		}
-		return recordAdminAction(tx, admin, AdminEdited, event, AdminChanges{"gpx_route": change})
+		return recordAdminAction(tx, admin, AdminEdited, event.Sport, event.ID, event.Name, AdminChanges{"gpx_route": change})
 	})
 	return oldKey, err
 }

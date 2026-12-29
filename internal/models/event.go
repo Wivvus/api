@@ -163,9 +163,13 @@ const (
 // Create saves a new event with its options, and marks its creator as attending.
 // ride is only used for rides; pass nil for runs. If the creator already has an
 // event with the same creation key, that one is updated instead and created is
-// false, or a RepeatError is returned. Either everything is saved or nothing is.
+// false, or a RepeatError is returned. If the creator's account no longer exists, the error
+// is ErrUserDeleted. Either everything is saved or nothing is.
 func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) (created bool, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := keepUser(tx, event.CreatorUserID); err != nil {
+			return err
+		}
 		insert := tx
 		if event.CreationKey != nil {
 			// If the same key is being saved at the same time, this waits for that

@@ -36,7 +36,7 @@ func TestAdminRoutesAreOnlyForAdmins(t *testing.T) {
 	r := gin.New()
 	ConfigureRouter(r)
 	status := func(method, path, token string) int {
-		req := httptest.NewRequest(method, path, nil)
+		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("X-Auth-Provider", "local")
@@ -51,7 +51,7 @@ func TestAdminRoutesAreOnlyForAdmins(t *testing.T) {
 		if !strings.HasPrefix(route.Path, "/admin") {
 			continue
 		}
-		name, path := route.Method+" "+route.Path, strings.ReplaceAll(route.Path, ":id", "7")
+		name, path := route.Method+" "+route.Path, strings.ReplaceAll(route.Path, ":id", "99")
 		found[name] = true
 		if got := status(route.Method, path, ""); got != http.StatusUnauthorized {
 			t.Errorf("%s as a visitor: status = %d, want 401", name, got)
@@ -59,8 +59,8 @@ func TestAdminRoutesAreOnlyForAdmins(t *testing.T) {
 		if got := status(route.Method, path, ana); got != http.StatusForbidden {
 			t.Errorf("%s as someone else: status = %d, want 403", name, got)
 		}
-		want := http.StatusNotFound // there are no events
-		if path == "/admin/events" {
+		want := http.StatusNotFound // there are no events, and no such user
+		if path == "/admin/events" || path == "/admin/users/search" {
 			want = http.StatusOK
 		}
 		if got := status(route.Method, path, zoe); got != want {
@@ -70,6 +70,7 @@ func TestAdminRoutesAreOnlyForAdmins(t *testing.T) {
 	for _, name := range []string{
 		"GET /admin/events", "PUT /admin/run/:id", "PUT /admin/ride/:id", "DELETE /admin/run/:id", "DELETE /admin/ride/:id",
 		"PUT /admin/ride/:id/gpx", "DELETE /admin/ride/:id/gpx",
+		"POST /admin/users/search", "GET /admin/user/:id", "PUT /admin/user/:id", "DELETE /admin/user/:id",
 	} {
 		if !found[name] {
 			t.Errorf("there is no route %s", name)

@@ -29,9 +29,13 @@ type AttendeesResponse struct {
 
 type AttendanceRepo struct{}
 
-// Attend returns gorm.ErrRecordNotFound if the event no longer exists.
+// Attend returns gorm.ErrRecordNotFound if the event no longer exists, and ErrUserDeleted if
+// the user doesn't.
 func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := keepUser(tx, userID); err != nil {
+			return err
+		}
 		// If the event is being deleted, this waits and then doesn't find it. Otherwise that
 		// person would be missing from the emails about it.
 		err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&Event{}, eventID).Error

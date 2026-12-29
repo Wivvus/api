@@ -115,6 +115,10 @@ func create(ctx *gin.Context, sport string) {
 		ctx.JSON(http.StatusConflict, gin.H{"error": repeatErr.Error()})
 		return
 	}
+	if errors.Is(err, models.ErrUserDeleted) {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		log.Printf("failed to create %s for user %d: %v", sport, user.ID, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + sport})
@@ -223,6 +227,9 @@ func attend(ctx *gin.Context) {
 	alreadyAttending := ar.IsAttending(event.ID, user.ID)
 	if err := ar.Attend(event.ID, user.ID, body.OptionID); errors.Is(err, gorm.ErrRecordNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return
+	} else if errors.Is(err, models.ErrUserDeleted) {
+		ctx.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
 	} else if err != nil {
 		log.Printf("failed to attend event %d for user %d: %v", event.ID, user.ID, err)

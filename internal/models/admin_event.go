@@ -56,6 +56,8 @@ type AdminEventFilters struct {
 	Sport  string // empty for all sports
 	// The first and last day, on the event's own calendar. Only the date is used.
 	DateFrom, DateTo *time.Time
+	OrganiserID      uint // 0 for all
+	AttendeeID       uint // someone attending an event of someone else, or 0
 }
 
 // ForAdmin returns a page of all events, including past ones, with the latest start first,
@@ -64,11 +66,18 @@ func (e *EventRepo) ForAdmin(f AdminEventFilters, limit, offset int) (events []*
 	q := db.Model(&Event{}).
 		Joins("LEFT JOIN users ON users.id = events.creator_user_id AND users.deleted_at IS NULL")
 	if f.Search != "" {
-		pattern := "%" + likeEscaper.Replace(f.Search) + "%"
+		pattern := containing(f.Search)
 		q = q.Where(`(events.name ILIKE ? ESCAPE '\' OR users.name ILIKE ? ESCAPE '\')`, pattern, pattern)
 	}
 	if f.Sport != "" {
 		q = q.Where("events.sport = ?", f.Sport)
+	}
+	if f.OrganiserID != 0 {
+		q = q.Where("events.creator_user_id = ?", f.OrganiserID)
+	}
+	if f.AttendeeID != 0 {
+		q = q.Where("events.creator_user_id <> ? AND events.id IN (?)", f.AttendeeID,
+			db.Model(&Attendance{}).Select("event_id").Where("user_id = ?", f.AttendeeID))
 	}
 	if f.DateFrom != nil || f.DateTo != nil {
 		dates, err := localDates(f.DateFrom, f.DateTo)
@@ -92,6 +101,10 @@ func (e *EventRepo) ForAdmin(f AdminEventFilters, limit, offset int) (events []*
 // likeEscaper makes a text match only itself in a LIKE pattern with a backslash as the
 // escape character.
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// containing returns the LIKE pattern, with a backslash as the escape character, for
+// everything that has the text in it.
+func containing(text string) string { return "%" + likeEscaper.Replace(text) + "%" }
 
 // localDates matches the events that start on or between two days of their own calendar;
 // nil means no limit. The days are worked out here for each timezone, because Postgres
@@ -164,7 +177,7 @@ func (e *EventRepo) UpdateAsAdmin(admin *User, event *Event, ride *RideDetails, 
 		if err := updateEvent(tx, event, ride, options); err != nil {
 			return err
 		}
-		return recordAdminAction(tx, admin, AdminEdited, existing, changes)
+		return recordAdminAction(tx, admin, AdminEdited, existing.Sport, existing.ID, existing.Name, changes)
 	})
 }
 
@@ -221,7 +234,7 @@ func (e *EventRepo) DeleteAsAdmin(admin *User, eventID uint) (*Deletion, error) 
 		if len(deletion.GPXKeys) > 0 {
 			changes["gpx_route"] = routeRemoved
 		}
-		return recordAdminAction(tx, admin, AdminDeleted, deletion.Event, changes)
+		return recordAdminAction(tx, admin, AdminDeleted, deletion.Event.Sport, eventID, deletion.Event.Name, changes)
 	})
 	if err != nil {
 		return nil, err
@@ -236,6 +249,7 @@ func lockEvent(tx *gorm.DB, eventID uint) (*Event, error) {
 	return event, err
 }
 
+// recipients returns the organiser and everyone attending, with each address only once.
 func recipients(tx *gorm.DB, event *Event) ([]Recipient, error) {
 	var users []*User
 	err := tx.Where("id = ? OR id IN (?)", event.CreatorUserID,
