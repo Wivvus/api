@@ -199,6 +199,9 @@ func TestSendFunctions(t *testing.T) {
 		{"rating reminder", "How was Café X-Extra: run?", func() error {
 			return SendRatingReminder(to, "Zoë", "run", eventName, "André", "https://example.com/run/1/review")
 		}},
+		{"cancellation", "Cancelled: Café X-Extra: run", func() error {
+			return SendEventCancelled(to, "Zoë", "run", eventName, start)
+		}},
 		{"password reset", "Reset your Wivvus password", func() error {
 			return SendPasswordReset(to, "https://example.com/reset")
 		}},
@@ -237,7 +240,7 @@ func TestSendVerificationBody(t *testing.T) {
 	}
 }
 
-func TestReminderBodies(t *testing.T) {
+func TestEventBodies(t *testing.T) {
 	start := time.Date(2026, 5, 3, 9, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name, want string
@@ -260,6 +263,20 @@ View the event: https://example.com/ride/2
 
 See you on the ride!`, func() error {
 			return SendEventReminder("zoe@example.com", "Zoë", "ride", "Hill loop", start, "https://example.com/ride/2")
+		}},
+		{"cancelled run", `Hi Zoë,
+
+The run "Sunday 10k" on Sunday 3 May 2026 at 09:00 UTC has been cancelled, because Wivvus has removed it from the site.
+
+Please don't go to the start. The organiser and everyone who had joined are being sent this email.`, func() error {
+			return SendEventCancelled("zoe@example.com", "Zoë", "run", "Sunday 10k", start)
+		}},
+		{"cancelled ride", `Hi Zoë,
+
+The ride "Hill loop" on Sunday 3 May 2026 at 09:00 UTC has been cancelled, because Wivvus has removed it from the site.
+
+Please don't go to the start. The organiser and everyone who had joined are being sent this email.`, func() error {
+			return SendEventCancelled("zoe@example.com", "Zoë", "ride", "Hill loop", start)
 		}},
 		{"run rating", `Hi Zoë,
 

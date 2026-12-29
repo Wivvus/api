@@ -329,6 +329,10 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) (Events, error) {
 // the event's sport, and trims the event's name. ride is only used for rides;
 // pass nil for runs.
 func ValidateEvent(e *Event, ride *RideDetails) error {
+	return validateEvent(e, ride, false)
+}
+
+func validateEvent(e *Event, ride *RideDetails, allowPast bool) error {
 	name, err := cleanName("event name", e.Name)
 	if err != nil {
 		return err
@@ -340,7 +344,7 @@ func ValidateEvent(e *Event, ride *RideDetails) error {
 	if e.StartTime.IsZero() {
 		return fmt.Errorf("start time is required")
 	}
-	if e.StartTime.Before(time.Now()) {
+	if !allowPast && e.StartTime.Before(time.Now()) {
 		return fmt.Errorf("start time must be in the future")
 	}
 	switch e.Sport {

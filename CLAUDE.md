@@ -41,15 +41,15 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 ## Architecture
 
-**Entry point:** `cmd/api/main.go` — initialises auth, JWT, DB, metrics, reminder scheduler, address lookups, then starts Gin on `:8080`.
+**Entry point:** `cmd/api/main.go` — initialises auth, JWT, DB, metrics, reminder scheduler, address lookups, then starts Gin on `:8080` (or `PORT`). On SIGTERM or SIGINT, `server.Serve` finishes the running requests and then the emails given to `email.InBackground`, for at most 90 seconds in total; App Platform kills the process after 120. The process must get the signal itself, so don't start it with `go run` where it matters. Keep `cmd/api` to this one file, apart from tests: it can be started with `go run cmd/api/main.go`, which compiles nothing else in the folder.
 
 **Package layout under `internal/`:**
 
 | Package | Responsibility |
 |---------|---------------|
-| `app/` | Wires together sub-routers from `auth`, `events`, `ratings` |
+| `app/` | Wires together sub-routers from `auth`, `events`, `ratings`, and has the `/admin` group |
 | `app/auth/` | `/auth/*` and `/user/*` routes — registration, login, Google OAuth, avatar upload, password management |
-| `app/events/` | `/event/*` and `/events` routes — CRUD, attend/drop, attendees list |
+| `app/events/` | `/run/*`, `/ride/*` and `/events` routes — CRUD, attend/drop, attendees list. `admin.go` has the admin routes for events |
 | `app/ratings/` | `/event/:id/rate`, `/event/:id/ratings`, `/user/:id/ratings` |
 | `models/` | GORM models + repo structs. `ConnectDB` runs `AutoMigrate`. Single package-level `db *gorm.DB` shared by all repos. |
 | `middleware/` | `AuthRequired()` — verifies local JWT or Google OIDC token; sets `"user"` in gin context. `AdminRequired()` — goes after it on every admin route. `InitAuth` must be called at startup with `GOOGLE_OAUTH_CLIENT_ID`. |
@@ -58,7 +58,8 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 | `storage/` | DigitalOcean Spaces (S3-compatible) for avatars (public) and rides' GPX files (private). Google avatars are lazily copied to Spaces on first authenticated request. |
 | `reminders/` | Background goroutine sending email reminders 12 hours before events and rating-request emails 12 hours after |
 | `geocoder/` | Background goroutine looking up the addresses of upcoming events' pins, one a minute |
-| `email/` | Transactional email sending |
+| `email/` | Transactional email sending. Requests send with `InBackground`, which a shutdown waits for, and `SendWithRetries` |
+| `server/` | `Serve` answers requests until the process is told to stop, then shuts down |
 | `dbtest/` | Stand-in databases for tests, used with `models.UseDB` |
 | `metrics/` | PostHog server-side event tracking |
 
@@ -77,12 +78,22 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 **Admin access:**
 - Admins are the accounts with an email address in `ADMIN_EMAILS`, if it is confirmed (`User.EmailConfirmed`)
-- `middleware.IsAdmin` is the only check. `/user/profile` uses it for `role` (`admin` or `user`), and `AdminRequired()` for the admin routes, always after `AuthRequired()`:
-  ```go
-  admin := r.Group("/admin", middleware.AuthRequired(), middleware.AdminRequired())
-  ```
+- `middleware.IsAdmin` is the only check. `/user/profile` uses it for `role` (`admin` or `user`), and `AdminRequired()` for the admin routes, always after `AuthRequired()`. Every admin route goes in the one `/admin` group in `app.ConfigureRouter`
 - It uses the user in the database and the current setting on each request. Never put the role in a login token
 - An account that is linked to Google counts from the next sign-in with Google after the API knows about confirmed addresses, and for as long as the address of the Google account is the one stored here. Setting a password doesn't change that
+
+**Managing events as an admin** (`app/events/admin.go`, `models/admin_event.go`):
+- `GET /admin/events` lists all events in pages, with `q`, `sport`, `date_from`, `date_to`, `page` and `per_page`. Dates are days on the event's own calendar. It must not return email addresses
+- `PUT` and `DELETE /admin/run/:id` and `/admin/ride/:id`, and `PUT` and `DELETE /admin/ride/:id/gpx`, also work for past events. The ordinary routes are only for the organiser, also when an admin uses them
+- An edit can't change the organiser, sport or ID, and the start time must be in the future unless it stays the same
+- Deleting an upcoming event emails its organiser and everyone attending, one email per address. Edits, and deleting a past event, email nobody
+- `Attend` locks the event, so that nobody can join while it is being deleted and miss the email
+
+**Record of admin changes:** the `admin_actions` table (`models.AdminAction`). There is no page to view it.
+- Save it with `recordAdminAction` in the same transaction as the change, so that a change that can't be recorded isn't made. An edit that changes nothing isn't recorded
+- `created_at`; `admin_user_id`, `admin_name` and `admin_email` as they were at the time, as the account may be deleted later
+- `action` (`edit` or `delete`), `target_kind` (`run` or `ride`; other kinds can be added), `target_id`, and `target_name` from before the change
+- `changes`: JSON with only the changed fields, such as `{"name": {"old": "Hills", "new": "Flat"}}`. A GPX route is only `{"gpx_route": "added"}`, `"replaced"` or `"removed"`. Never put a route, its file key, or who attends in it
 
 **Database:**
 - PostgreSQL via GORM

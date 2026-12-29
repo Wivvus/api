@@ -120,6 +120,36 @@ Your feedback helps other %s find great events.`, name, ownerPossessive, eventNa
 	return sendMail(addr, auth, from, toEmail, msg)
 }
 
+// SendEventCancelled says that Wivvus has removed an event; sport is "run" or "ride", and startTime should already be in the event's timezone.
+func SendEventCancelled(toEmail, name, sport, eventName string, startTime time.Time) error {
+	host := os.Getenv("SMTP_HOST")
+	port := os.Getenv("SMTP_PORT")
+	user := os.Getenv("SMTP_USER")
+	pass := os.Getenv("SMTP_PASSWORD")
+	from := os.Getenv("SMTP_FROM")
+
+	if from == "" {
+		from = user
+	}
+
+	subject := fmt.Sprintf("Cancelled: %s", eventName)
+	body := fmt.Sprintf(`Hi %s,
+
+The %s "%s" on %s has been cancelled, because Wivvus has removed it from the site.
+
+Please don't go to the start. The organiser and everyone who had joined are being sent this email.`, name, sport, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"))
+
+	msg := buildMessage(from, toEmail, subject, body)
+
+	addr := host + ":" + port
+	var auth smtp.Auth
+	if user != "" && pass != "" {
+		auth = smtp.PlainAuth("", user, pass, host)
+	}
+
+	return sendMail(addr, auth, from, toEmail, msg)
+}
+
 func SendPasswordReset(toEmail, link string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")

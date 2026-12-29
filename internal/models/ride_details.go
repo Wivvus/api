@@ -121,11 +121,22 @@ func (r *RideDetailsRepo) RouteRemovals(eventID uint) (int, error) {
 // ReplaceRoute returns the key of the file that was replaced, if any, or
 // gorm.ErrRecordNotFound if the ride no longer exists.
 func (r *RideDetailsRepo) ReplaceRoute(eventID uint, key string, polyline gpx.Polyline, removals int) (string, error) {
+	return r.changeRoute(nil, eventID, key, polyline, removals)
+}
+
+// ReplaceRouteAsAdmin does the same as ReplaceRoute, and records the change if there is one.
+func (r *RideDetailsRepo) ReplaceRouteAsAdmin(admin *User, eventID uint, key string, polyline gpx.Polyline, removals int) (string, error) {
+	return r.changeRoute(admin, eventID, key, polyline, removals)
+}
+
+// changeRoute records the change if admin isn't nil.
+func (r *RideDetailsRepo) changeRoute(admin *User, eventID uint, key string, polyline gpx.Polyline, removals int) (string, error) {
 	oldKey := ""
 	err := db.Transaction(func(tx *gorm.DB) error {
 		// Locking the event makes simultaneous replacements and deletions wait
 		// their turn, so that each file is replaced exactly once.
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&Event{}, eventID).Error; err != nil {
+		event, err := lockEvent(tx, eventID)
+		if err != nil {
 			return err
 		}
 		ride := &RideDetails{}
@@ -136,9 +147,19 @@ func (r *RideDetailsRepo) ReplaceRoute(eventID uint, key string, polyline gpx.Po
 		if err := ride.replaceRoute(key, polyline, removals); err != nil {
 			return err
 		}
-		return tx.Model(&RideDetails{}).Where("event_id = ?", eventID).
+		err = tx.Model(&RideDetails{}).Where("event_id = ?", eventID).
 			Select("RouteGPXKey", "RoutePolyline", "RouteRemovals").
 			Updates(ride).Error
+		if err != nil || admin == nil || (oldKey == "" && key == "") {
+			return err
+		}
+		change := routeReplaced
+		if oldKey == "" {
+			change = routeAdded
+		} else if key == "" {
+			change = routeRemoved
+		}
+		return recordAdminAction(tx, admin, AdminEdited, event, AdminChanges{"gpx_route": change})
 	})
 	return oldKey, err
 }

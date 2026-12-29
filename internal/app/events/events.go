@@ -47,6 +47,19 @@ type eventBody struct {
 // bindEvent reads and validates an event of the given sport from the request.
 // If it returns nil, an error response has already been sent.
 func bindEvent(ctx *gin.Context, sport string) *eventBody {
+	body := readEvent(ctx, sport)
+	if body == nil {
+		return nil
+	}
+	if err := models.ValidateEvent(&body.Event, body.Ride); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return nil
+	}
+	return body
+}
+
+// readEvent does the same as bindEvent, but leaves the validation to the caller.
+func readEvent(ctx *gin.Context, sport string) *eventBody {
 	body := &eventBody{}
 	if err := ctx.ShouldBindJSON(body); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -67,10 +80,6 @@ func bindEvent(ctx *gin.Context, sport string) *eventBody {
 		body.Event.AllPaces = false
 	} else {
 		body.Ride = nil
-	}
-	if err := models.ValidateEvent(&body.Event, body.Ride); err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return nil
 	}
 	return body
 }
@@ -147,16 +156,20 @@ func update(ctx *gin.Context) {
 	body.Event.CreatorUserID = existing.CreatorUserID
 
 	er := models.EventRepo{}
-	if err := er.Update(&body.Event, body.Ride, body.Options); errors.Is(err, gorm.ErrRecordNotFound) {
+	respondToUpdate(ctx, &body.Event, er.Update(&body.Event, body.Ride, body.Options))
+}
+
+func respondToUpdate(ctx *gin.Context, event *models.Event, err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
-	} else if err != nil {
-		log.Printf("failed to update %s %d: %v", existing.Sport, existing.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + existing.Sport})
+	}
+	if err != nil {
+		log.Printf("failed to update %s %d: %v", event.Sport, event.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + event.Sport})
 		return
 	}
-
-	ctx.JSON(http.StatusOK, body.Event.ToAPI())
+	ctx.JSON(http.StatusOK, event.ToAPI())
 }
 
 func delete(ctx *gin.Context) {
@@ -208,7 +221,10 @@ func attend(ctx *gin.Context) {
 	ar := models.AttendanceRepo{}
 	// Attending again only changes the chosen option.
 	alreadyAttending := ar.IsAttending(event.ID, user.ID)
-	if err := ar.Attend(event.ID, user.ID, body.OptionID); err != nil {
+	if err := ar.Attend(event.ID, user.ID, body.OptionID); errors.Is(err, gorm.ErrRecordNotFound) {
+		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return
+	} else if err != nil {
 		log.Printf("failed to attend event %d for user %d: %v", event.ID, user.ID, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to attend " + event.Sport})
 		return

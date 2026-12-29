@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wivvus/api/internal/email"
 	"github.com/Wivvus/api/internal/metrics"
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
@@ -70,7 +71,7 @@ func register(c *gin.Context) {
 	appURL := os.Getenv("APP_URL")
 	link := fmt.Sprintf("%s/set-password?token=%s", appURL, token.Token)
 
-	inBackground("sending a sign-up email", func() { sendVerification(address, link) })
+	email.InBackground("sending a sign-up email", func() { sendVerification(address, link) })
 
 	c.JSON(http.StatusOK, gin.H{"message": "Check your email to continue"})
 }
@@ -306,7 +307,7 @@ func forgotPassword(c *gin.Context) {
 
 	// Everything that depends on the account happens in the background, so that neither
 	// the response nor its timing reveals whether there is one.
-	inBackground("sending a password reset", func() { sendPasswordReset(address) })
+	email.InBackground("sending a password reset", func() { sendPasswordReset(address) })
 
 	c.JSON(http.StatusOK, gin.H{"message": "If an account exists, a reset email has been sent"})
 }

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	_ "time/tzdata" // embed IANA tz database so event timezones resolve on any host
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +19,7 @@ import (
 	"github.com/Wivvus/api/internal/middleware"
 	"github.com/Wivvus/api/internal/models"
 	"github.com/Wivvus/api/internal/reminders"
+	"github.com/Wivvus/api/internal/server"
 	"github.com/Wivvus/api/internal/tokens"
 
 	"github.com/gin-contrib/cors"
@@ -76,14 +81,25 @@ func main() {
 	models.ConnectDB(dsn)
 
 	metrics.Init()
-	defer metrics.Close()
 
 	reminders.Start()
 	geocoder.Start()
 
 	app.ConfigureRouter(r)
 
-	if err := r.Run(); err != nil {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	listener, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		log.Fatalf("failed to run server: %v", err)
+	}
+	log.Printf("listening on %s", listener.Addr())
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	// Lets a second signal end the process at once.
+	context.AfterFunc(ctx, stop)
+	if err := server.Serve(ctx, listener, r.Handler(), server.ShutdownLimit, metrics.Close); err != nil {
 		log.Fatalf("failed to run server: %v", err)
 	}
 }

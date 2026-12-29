@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Attendance struct {
@@ -28,8 +29,17 @@ type AttendeesResponse struct {
 
 type AttendanceRepo struct{}
 
+// Attend returns gorm.ErrRecordNotFound if the event no longer exists.
 func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
-	return attend(db, eventID, userID, optionID)
+	return db.Transaction(func(tx *gorm.DB) error {
+		// If the event is being deleted, this waits and then doesn't find it. Otherwise that
+		// person would be missing from the emails about it.
+		err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&Event{}, eventID).Error
+		if err != nil {
+			return err
+		}
+		return attend(tx, eventID, userID, optionID)
+	})
 }
 
 func attend(tx *gorm.DB, eventID, userID uint, optionID *uint) error {

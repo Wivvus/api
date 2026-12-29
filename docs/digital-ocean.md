@@ -44,17 +44,9 @@ App Platform will detect the Go module and suggest a Web Service component.
 On the component configuration screen:
 
 - **Type:** Web Service
-- **Build Command:** leave blank (App Platform detects `go.mod` and builds automatically)
-- **Run Command:** `go run cmd/api/main.go` — or, for a faster start, set a build command of `go build -o api-server ./cmd/api` and a run command of `./api-server`
+- **Build Command:** `go build -o api-server ./cmd/api`
+- **Run Command:** `./api-server`. Don't use `go run`: it doesn't pass on the signal to stop, so emails that are being sent when the API restarts would be lost
 - **HTTP Port:** `8080`
-
-To use the compiled binary (recommended for production):
-
-| Field | Value |
-|---|---|
-| Build Command | `go build -o api-server ./cmd/api` |
-| Run Command | `./api-server` |
-| HTTP Port | `8080` |
 
 Click **Next**.
 
@@ -172,7 +164,7 @@ Once the custom domain is active, update `ALLOWED_ORIGINS` to use it.
 
 ### Deploying an update
 
-Push to `main` — App Platform detects the push and redeploys automatically.
+Push to `main` — App Platform detects the push and redeploys automatically. The old version gets up to 90 seconds to finish its requests and emails.
 
 ```bash
 git push origin main
@@ -194,6 +186,7 @@ Admins log in with their normal account. Set `ADMIN_EMAILS` to their email addre
 zoe@example.com, ana@example.com
 ```
 
+- Admins can edit and delete everyone's runs and rides. Each change is recorded in the `admin_actions` table.
 - Nobody is an admin if it is empty or missing.
 - To end someone's access, remove their address. It ends as soon as the change is deployed.
 - The address must be the one shown on the person's account page, and it must be confirmed. For an account that has only a password it always is. Someone who has ever signed in with Google should log out and sign in with Google once more, if they haven't since this setting was added to the API.

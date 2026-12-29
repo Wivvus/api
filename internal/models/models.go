@@ -62,6 +62,7 @@ func ConnectDB(dsn string) {
 		&EventOption{},
 		&RideDetails{},
 		&PinAddress{},
+		&AdminAction{},
 	} {
 		if err := db.AutoMigrate(model); err != nil {
 			log.Printf("failed to migrate %T: %v", model, err)

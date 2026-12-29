@@ -1,12 +1,11 @@
 package auth
 
 import (
+	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"net/textproto"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,9 +76,7 @@ func useMailServer(t *testing.T, reply func(command string) string) <-chan strin
 func recordSleeps(t *testing.T) *[]time.Duration {
 	t.Helper()
 	slept := &[]time.Duration{}
-	original := sleep
-	sleep = func(d time.Duration) { *slept = append(*slept, d) }
-	t.Cleanup(func() { sleep = original })
+	t.Cleanup(email.UseSleep(func(d time.Duration) { *slept = append(*slept, d) }))
 	return slept
 }
 
@@ -126,7 +123,7 @@ func TestForgotPasswordGivesTheSameAnswer(t *testing.T) {
 				t.Errorf("got %d %s, want 200 %s", w.Code, w.Body, want)
 			}
 
-			background.Wait()
+			email.WaitForBackground(context.Background())
 			if len(messages) != tt.wantEmails {
 				t.Fatalf("%d emails sent, want %d", len(messages), tt.wantEmails)
 			}
@@ -155,7 +152,7 @@ func TestRegisterSendsInTheBackground(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("status = %d, want 200", w.Code)
 	}
-	background.Wait()
+	email.WaitForBackground(context.Background())
 	if len(messages) != 1 {
 		t.Errorf("%d emails sent, want 1", len(messages))
 	}
@@ -168,7 +165,7 @@ func TestRegisterReportsDatabaseErrors(t *testing.T) {
 	if w := post(r, "/auth/register", "zoe@example.com", "192.0.2.1"); w.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", w.Code)
 	}
-	background.Wait()
+	email.WaitForBackground(context.Background())
 	if len(messages) != 0 {
 		t.Error("an email was sent without a stored token")
 	}
@@ -187,7 +184,7 @@ func TestFailedSendsAreLoggedWithoutPersonalDetails(t *testing.T) {
 			if w := post(r, path, "zoe@example.com", "192.0.2.1"); w.Code != http.StatusOK {
 				t.Errorf("status = %d, want 200", w.Code)
 			}
-			background.Wait()
+			email.WaitForBackground(context.Background())
 			if !strings.HasSuffix(logs.String(), want) || strings.Count(logs.String(), "\n") != 1 {
 				t.Errorf("logged %q, want %q", logs, want)
 			}
@@ -215,7 +212,7 @@ func TestUnconfirmedSendsAreNotRepeated(t *testing.T) {
 			})
 			recordSleeps(t)
 			post(r, path, "zoe@example.com", "192.0.2.1")
-			background.Wait()
+			email.WaitForBackground(context.Background())
 			if len(messages) != 1 {
 				t.Errorf("sent %d times, want 1", len(messages))
 			}
@@ -223,52 +220,5 @@ func TestUnconfirmedSendsAreNotRepeated(t *testing.T) {
 				t.Errorf("logged %q, want %q", logs, want)
 			}
 		})
-	}
-}
-
-func TestSendWithRetries(t *testing.T) {
-	temporary := errors.New("connection refused")
-	permanent := &textproto.Error{Code: 550, Msg: "unknown user"}
-	busy := &textproto.Error{Code: 451, Msg: "try again later"}
-	unconfirmed := fmt.Errorf("%w: timeout", email.ErrUnconfirmed)
-	for _, tt := range []struct {
-		name         string
-		results      []error
-		wantAttempts int
-		want         error
-	}{
-		{"sent", []error{nil}, 1, nil},
-		{"sent on the second attempt", []error{temporary, nil}, 2, nil},
-		{"sent on the last attempt", []error{temporary, temporary, nil}, 3, nil},
-		{"never sent", []error{temporary, temporary, temporary}, 3, temporary},
-		{"refused", []error{permanent}, 1, permanent},
-		{"refused for now", []error{busy, nil}, 2, nil},
-		{"unconfirmed", []error{unconfirmed}, 1, unconfirmed},
-		{"unconfirmed on the second attempt", []error{temporary, unconfirmed}, 2, unconfirmed},
-		{"refused on the second attempt", []error{temporary, permanent}, 2, permanent},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			slept := recordSleeps(t)
-			attempts := 0
-			err := sendWithRetries(func() error {
-				attempts++
-				return tt.results[attempts-1]
-			})
-			if attempts != tt.wantAttempts || err != tt.want {
-				t.Errorf("%d attempts and error %v, want %d and %v", attempts, err, tt.wantAttempts, tt.want)
-			}
-			if !slices.Equal(*slept, sendRetryDelays[:tt.wantAttempts-1]) {
-				t.Errorf("waited %v, want %v", *slept, sendRetryDelays[:tt.wantAttempts-1])
-			}
-		})
-	}
-}
-
-func TestPanicInBackgroundIsLogged(t *testing.T) {
-	_, _, _, logs := useTestLimiter(t)
-	inBackground("testing", func() { panic("unexpected") })
-	background.Wait()
-	if !strings.Contains(logs.String(), "panic while testing: unexpected") {
-		t.Errorf("logged %q", logs)
 	}
 }

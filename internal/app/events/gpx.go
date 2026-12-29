@@ -189,6 +189,12 @@ func putGPX(ctx *gin.Context) {
 	if !isCreator(ctx, ride) || rejectPast(ctx, ride) {
 		return
 	}
+	saveGPX(ctx, ride, nil)
+}
+
+// saveGPX does the work of putGPX once the user is known to be allowed to do it. admin is
+// only set if that is because they are an admin, as in replaceRoute.
+func saveGPX(ctx *gin.Context, ride *models.Event, admin *models.User) {
 	rr := models.RideDetailsRepo{}
 	removals, err := rr.RouteRemovals(ride.ID)
 	if err != nil {
@@ -216,7 +222,7 @@ func putGPX(ctx *gin.Context) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save GPX file"})
 		return
 	}
-	if !replaceRoute(ctx, ride.ID, key, route.Polyline, removals) {
+	if !replaceRoute(ctx, admin, ride.ID, key, route.Polyline, removals) {
 		return
 	}
 	ctx.JSON(http.StatusOK, newGPXResponse(route))
@@ -226,7 +232,7 @@ func putGPX(ctx *gin.Context) {
 // because the route can show where someone lives.
 func deleteGPX(ctx *gin.Context) {
 	ride := ctx.MustGet("event").(*models.Event)
-	if !isCreator(ctx, ride) || !replaceRoute(ctx, ride.ID, "", nil, 0) {
+	if !isCreator(ctx, ride) || !replaceRoute(ctx, nil, ride.ID, "", nil, 0) {
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
@@ -235,10 +241,16 @@ func deleteGPX(ctx *gin.Context) {
 // replaceRoute saves the ride's new GPX file, or none if the key is empty, and
 // deletes the file that is no longer used. removals is only needed for a new file, as
 // in models.RideDetailsRepo.ReplaceRoute. If it returns false, an error response has
-// already been sent.
-func replaceRoute(ctx *gin.Context, rideID uint, key string, polyline gpx.Polyline, removals int) bool {
+// already been sent. admin is set if they are making the change as an admin, to record it.
+func replaceRoute(ctx *gin.Context, admin *models.User, rideID uint, key string, polyline gpx.Polyline, removals int) bool {
 	rr := models.RideDetailsRepo{}
-	oldKey, err := rr.ReplaceRoute(rideID, key, polyline, removals)
+	var oldKey string
+	var err error
+	if admin != nil {
+		oldKey, err = rr.ReplaceRouteAsAdmin(admin, rideID, key, polyline, removals)
+	} else {
+		oldKey, err = rr.ReplaceRoute(rideID, key, polyline, removals)
+	}
 	notFound := errors.Is(err, gorm.ErrRecordNotFound)
 	removed := errors.Is(err, models.ErrRouteRemoved)
 	if err != nil && key != "" {

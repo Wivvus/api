@@ -1,0 +1,89 @@
+package models
+
+import (
+	"slices"
+	"time"
+
+	"gorm.io/gorm"
+)
+
+const (
+	AdminEdited  = "edit"
+	AdminDeleted = "delete"
+)
+
+const (
+	routeAdded    = "added"
+	routeReplaced = "replaced"
+	routeRemoved  = "removed"
+)
+
+// AdminAction records a change that an admin made to something that isn't necessarily
+// theirs. It is saved in the same transaction as the change.
+type AdminAction struct {
+	ID        uint      `gorm:"primaryKey"`
+	CreatedAt time.Time `gorm:"not null"`
+	// The name and address the admin had at the time, as their account may be deleted.
+	AdminUserID uint   `gorm:"not null"`
+	AdminName   string `gorm:"not null"`
+	AdminEmail  string `gorm:"not null"`
+	Action      string `gorm:"not null"` // one of the constants above
+	TargetKind  string `gorm:"not null"` // for events, their sport
+	TargetID    uint   `gorm:"not null"`
+	TargetName  string `gorm:"not null"` // before the change
+	// Changes holds only what changed. It must not say who attends an event, or hold a GPX
+	// route or its key.
+	Changes AdminChanges `gorm:"type:jsonb;serializer:json"`
+}
+
+// AdminChanges holds an AdminChange for each changed field, or a word if the values
+// themselves can't be stored.
+type AdminChanges map[string]any
+
+type AdminChange struct {
+	Old any `json:"old"`
+	New any `json:"new"`
+}
+
+func recordAdminAction(tx *gorm.DB, admin *User, action string, event *Event, changes AdminChanges) error {
+	return tx.Create(&AdminAction{
+		AdminUserID: admin.ID,
+		AdminName:   admin.Name,
+		AdminEmail:  admin.Email,
+		Action:      action,
+		TargetKind:  event.Sport,
+		TargetID:    event.ID,
+		TargetName:  event.Name,
+		Changes:     changes,
+	}).Error
+}
+
+// eventChanges compares an event as it is stored with an edit. The ride details are only
+// used for rides.
+func eventChanges(old, edited *Event, oldRide, editedRide *RideDetails, oldOptions, editedOptions []string) AdminChanges {
+	changes := AdminChanges{}
+	add := func(field string, changed bool, oldValue, newValue any) {
+		if changed {
+			changes[field] = AdminChange{Old: oldValue, New: newValue}
+		}
+	}
+	add("name", old.Name != edited.Name, old.Name, edited.Name)
+	add("description", old.Description != edited.Description, old.Description, edited.Description)
+	add("start_time", !old.StartTime.Equal(edited.StartTime), old.LocalStartTime(), edited.LocalStartTime())
+	add("timezone", old.Timezone != edited.Timezone, old.Timezone, edited.Timezone)
+	add("distance_km", old.DistanceKm != edited.DistanceKm, old.DistanceKm, edited.DistanceKm)
+	add("pace_min_km", old.PaceMinKm != edited.PaceMinKm, old.PaceMinKm, edited.PaceMinKm)
+	add("all_paces", old.AllPaces != edited.AllPaces, old.AllPaces, edited.AllPaces)
+	add("location", old.Location != edited.Location, old.Location, edited.Location)
+	// Empty options aren't saved.
+	editedOptions = slices.DeleteFunc(slices.Clone(editedOptions), func(text string) bool { return text == "" })
+	add("options", !slices.Equal(oldOptions, editedOptions), oldOptions, editedOptions)
+	if old.Sport == SportRide {
+		add("ride_type", oldRide.RideType != editedRide.RideType, oldRide.RideType, editedRide.RideType)
+		add("avg_speed_kmh", oldRide.AvgSpeedKmh != editedRide.AvgSpeedKmh, oldRide.AvgSpeedKmh, editedRide.AvgSpeedKmh)
+		add("all_speeds", oldRide.AllSpeeds != editedRide.AllSpeeds, oldRide.AllSpeeds, editedRide.AllSpeeds)
+		add("elevation_gain_m", oldRide.ElevationGainM != editedRide.ElevationGainM, oldRide.ElevationGainM, editedRide.ElevationGainM)
+		add("route_url", oldRide.RouteURL != editedRide.RouteURL, oldRide.RouteURL, editedRide.RouteURL)
+	}
+	return changes
+}
