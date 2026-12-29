@@ -31,19 +31,37 @@ func (f roundTripper) RoundTrip(req *http.Request) (*http.Response, error) { ret
 // that is valid for the fake.
 func useFakeGoogle(t *testing.T) string {
 	t.Helper()
+	return useGoogleTokens(t)(nil)
+}
+
+// useGoogleTokens is like useFakeGoogle, but returns a function that makes ID tokens
+// with changes to the usual claims. A nil value leaves the claim out.
+func useGoogleTokens(t *testing.T) func(changes jwt.MapClaims) string {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const issuer = "https://accounts.google.com"
-	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": issuer, "aud": "test-client", "sub": "google-id", "exp": time.Now().Add(time.Hour).Unix(),
-		"email": "zoe@example.com", "name": "Zoe",
-	})
-	token.Header["kid"] = "test"
-	idToken, err := token.SignedString(key)
-	if err != nil {
-		t.Fatal(err)
+	sign := func(changes jwt.MapClaims) string {
+		t.Helper()
+		claims := jwt.MapClaims{
+			"iss": issuer, "aud": "test-client", "sub": "google-id", "exp": time.Now().Add(time.Hour).Unix(),
+			"email": "zoe@example.com", "email_verified": true, "name": "Zoe",
+		}
+		for name, value := range changes {
+			claims[name] = value
+			if value == nil {
+				delete(claims, name)
+			}
+		}
+		token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+		token.Header["kid"] = "test"
+		idToken, err := token.SignedString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return idToken
 	}
 	responses := map[string]any{
 		issuer + "/.well-known/openid-configuration": gin.H{"issuer": issuer, "jwks_uri": issuer + "/keys"},
@@ -51,7 +69,7 @@ func useFakeGoogle(t *testing.T) string {
 			"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "e": "AQAB",
 			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
 		}}},
-		"https://oauth2.googleapis.com/token": gin.H{"id_token": idToken},
+		"https://oauth2.googleapis.com/token": gin.H{"id_token": sign(nil)},
 	}
 	previous := http.DefaultTransport
 	http.DefaultTransport = roundTripper(func(req *http.Request) (*http.Response, error) {
@@ -71,7 +89,7 @@ func useFakeGoogle(t *testing.T) string {
 	if err := middleware.InitAuth("test-client"); err != nil {
 		t.Fatal(err)
 	}
-	return idToken
+	return sign
 }
 
 // A database error must not look like a problem with the token, password or account.

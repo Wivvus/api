@@ -97,6 +97,7 @@ On the **Environment Variables** screen, add the following. Mark sensitive value
 | `APP_URL` | Your frontend URL e.g. `https://wivvus.com` | No |
 | `ALLOWED_ORIGINS` | Your frontend URL e.g. `https://wivvus.com`. Separate several with commas, without spaces. Each sport site that is switched on must be here too; see `docs/sport-sites.md` in the web repository | No |
 | `GEOCODER_URL` | Optional: looks up the addresses of runs and rides, e.g. `https://nominatim.openstreetmap.org`. See `CLAUDE.md` | No |
+| `ADMIN_EMAILS` | Optional: the email addresses of the site's admins, separated by commas. See [Choosing the admins](#choosing-the-admins) | Yes |
 
 ### Finding database connection details
 
@@ -184,6 +185,19 @@ In the App Platform dashboard, go to **Runtime Logs** to see live output from th
 ### Updating environment variables
 
 Go to **App Settings → App-Level Environment Variables**. Changes trigger a redeploy.
+
+### Choosing the admins
+
+Admins log in with their normal account. Set `ADMIN_EMAILS` to their email addresses, separated by commas:
+
+```
+zoe@example.com, ana@example.com
+```
+
+- Nobody is an admin if it is empty or missing.
+- To end someone's access, remove their address. It ends as soon as the change is deployed.
+- The address must be the one shown on the person's account page, and it must be confirmed. For an account that has only a password it always is. Someone who has ever signed in with Google should log out and sign in with Google once more, if they haven't since this setting was added to the API.
+- An admin's address should only ever have belonged to them. Giving up or changing an address doesn't end access straight away; removing it from `ADMIN_EMAILS` does.
 
 ### Scaling
 

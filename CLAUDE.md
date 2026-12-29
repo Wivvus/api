@@ -52,7 +52,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 | `app/events/` | `/event/*` and `/events` routes — CRUD, attend/drop, attendees list |
 | `app/ratings/` | `/event/:id/rate`, `/event/:id/ratings`, `/user/:id/ratings` |
 | `models/` | GORM models + repo structs. `ConnectDB` runs `AutoMigrate`. Single package-level `db *gorm.DB` shared by all repos. |
-| `middleware/` | `AuthRequired()` — verifies local JWT or Google OIDC token; sets `"user"` in gin context. `InitAuth` must be called at startup with `GOOGLE_OAUTH_CLIENT_ID`. |
+| `middleware/` | `AuthRequired()` — verifies local JWT or Google OIDC token; sets `"user"` in gin context. `AdminRequired()` — goes after it on every admin route. `InitAuth` must be called at startup with `GOOGLE_OAUTH_CLIENT_ID`. |
 | `tokens/` | HS256 JWT sign/verify, 30-day expiry |
 | `gpx/` | Reads uploaded GPX files: distance, elevation gain and a simplified polyline |
 | `storage/` | DigitalOcean Spaces (S3-compatible) for avatars (public) and rides' GPX files (private). Google avatars are lazily copied to Spaces on first authenticated request. |
@@ -73,6 +73,16 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - Google tokens are verified via `go-oidc` against `accounts.google.com`; the `verifier` is initialised once at startup
 - Google OAuth2 code exchange: `POST /auth/google/code` with `{code, redirect_uri}` — exchanges for id_token then verifies it
 - On first Google login after using a profile picture URL, the avatar is asynchronously copied to DO Spaces
+- A Google account whose email address Google hasn't confirmed can't sign in
+
+**Admin access:**
+- Admins are the accounts with an email address in `ADMIN_EMAILS`, if it is confirmed (`User.EmailConfirmed`)
+- `middleware.IsAdmin` is the only check. `/user/profile` uses it for `role` (`admin` or `user`), and `AdminRequired()` for the admin routes, always after `AuthRequired()`:
+  ```go
+  admin := r.Group("/admin", middleware.AuthRequired(), middleware.AdminRequired())
+  ```
+- It uses the user in the database and the current setting on each request. Never put the role in a login token
+- An account that is linked to Google counts from the next sign-in with Google after the API knows about confirmed addresses, and for as long as the address of the Google account is the one stored here. Setting a password doesn't change that
 
 **Database:**
 - PostgreSQL via GORM
@@ -83,4 +93,5 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `JWT_SECRET`, `ALLOWED_ORIGINS`, `PG_HOST`, `PG_PORT`, `PG_USER`, `PG_PASSWORD`, `PG_DB`, `DO_SPACES_KEY`, `DO_SPACES_SECRET`, `DO_SPACES_BUCKET`, `DO_SPACES_REGION`, `DO_SPACES_ENDPOINT`, `APP_URL`
 
 **Optional env vars:**
+- `ADMIN_EMAILS` — the email addresses of the admins, separated by commas. Spaces and upper or lower case don't matter. Nobody is an admin when it isn't set.
 - `GEOCODER_URL` — base URL of a Nominatim-compatible service, used to look up the addresses of runs and rides from their pins (e.g. `https://nominatim.openstreetmap.org`). Nothing is looked up when it isn't set. Leave it unset for local development. The public service must be used within its [usage policy](https://operations.osmfoundation.org/policies/nominatim/): keep the low request rate, and credit OpenStreetMap wherever addresses are shown.

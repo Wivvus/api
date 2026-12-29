@@ -92,6 +92,7 @@ func accountDB(t *testing.T) *gorm.DB {
 			*tx.Statement.Dest.(*models.User) = models.User{Model: gorm.Model{ID: 7}, Name: "Zoe", Email: "zoe@example.com"}
 		}),
 		db.Callback().Create().Replace("gorm:create", func(*gorm.DB) {}),
+		db.Callback().Update().Replace("gorm:update", func(*gorm.DB) {}),
 	)
 	if err != nil {
 		t.Fatal(err)

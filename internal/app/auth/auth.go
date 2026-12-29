@@ -209,6 +209,10 @@ func googleSignInFailed(c *gin.Context, err error) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	if errors.Is(err, middleware.ErrEmailNotConfirmed) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
+	}
 	c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid Google token"})
 }
 

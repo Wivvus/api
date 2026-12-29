@@ -25,6 +25,10 @@ var (
 // It has already been logged, and is safe to send to the client.
 var ErrDatabase = errors.New("failed to load account")
 
+// ErrEmailNotConfirmed means that Google hasn't confirmed the email address of a Google
+// account. It is safe to send to the client.
+var ErrEmailNotConfirmed = errors.New("the email address of your Google account isn't confirmed")
+
 func InitAuth(clientID string) error {
 	provider, err := oidc.NewProvider(context.Background(), "https://accounts.google.com")
 	if err != nil {
@@ -88,7 +92,8 @@ func AuthRequired() gin.HandlerFunc {
 }
 
 // VerifyGoogleToken returns the token's user, creating it on the first sign-in. The
-// error is ErrDatabase if that fails; any other error means the token isn't valid.
+// error is ErrDatabase if that fails, and ErrEmailNotConfirmed if Google hasn't confirmed
+// the email address. Any other error means the token isn't valid.
 func VerifyGoogleToken(ctx context.Context, tokenString string) (*models.User, error) {
 	return verifyGoogleToken(ctx, tokenString)
 }
@@ -100,12 +105,16 @@ func verifyGoogleToken(ctx context.Context, tokenString string) (*models.User, e
 	}
 
 	var claims struct {
-		Email   string `json:"email"`
-		Name    string `json:"name"`
-		Picture string `json:"picture"`
+		Email         string `json:"email"`
+		EmailVerified any    `json:"email_verified"` // a boolean, but some of Google's APIs send it as text
+		Name          string `json:"name"`
+		Picture       string `json:"picture"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return nil, errors.New("Failed to parse claims")
+	}
+	if claims.Email == "" || (claims.EmailVerified != true && claims.EmailVerified != "true") {
+		return nil, ErrEmailNotConfirmed
 	}
 
 	user := &models.User{
@@ -114,6 +123,8 @@ func verifyGoogleToken(ctx context.Context, tokenString string) (*models.User, e
 		Email:     claims.Email,
 		AvatarURL: claims.Picture,
 		Provider:  "google",
+
+		GoogleEmailConfirmed: true,
 	}
 
 	ur := &models.UserRepo{}

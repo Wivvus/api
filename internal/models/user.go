@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -17,8 +18,35 @@ type User struct {
 	Email         string
 	AvatarURL     string
 	PasswordHash  string
-	EmailVerified bool
+	EmailVerified bool   // the password was set through a link sent to Email
 	Provider      string // "google", "local"
+
+	// Google confirmed Email at the last sign-in with the Google account in OauthID.
+	GoogleEmailConfirmed bool
+}
+
+// EmailConfirmed reports whether the account's email address is confirmed. An account
+// linked to Google counts by Google's confirmation, and any other by the emailed link.
+func (u *User) EmailConfirmed() bool {
+	if u.OauthID != "" {
+		return u.GoogleEmailConfirmed
+	}
+	return u.EmailVerified
+}
+
+// SameEmail compares addresses, ignoring case only for ASCII letters: Unicode case
+// folding also matches some different letters.
+func SameEmail(a, b string) bool {
+	return lowerASCII(a) == lowerASCII(b)
+}
+
+func lowerASCII(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 type UserAPIDecorator struct {
@@ -70,12 +98,22 @@ func (u *UserRepo) FindByEmail(email string) *User {
 	return user
 }
 
+// Create saves a user who signs in with Google. If there is one already, it returns
+// UserExists and updates whether Google confirms the stored email address, which stays
+// the same when the one of the Google account changes.
 func (u *UserRepo) Create(user *User) error {
 	existing := &User{}
 	err := db.Where("oauth_id = ?", user.OauthID).First(existing).Error
 	if err == nil {
 		user.Model = existing.Model
 		user.AvatarURL = existing.AvatarURL
+		user.GoogleEmailConfirmed = user.GoogleEmailConfirmed && SameEmail(user.Email, existing.Email)
+		if user.GoogleEmailConfirmed != existing.GoogleEmailConfirmed {
+			err := db.Model(&User{}).Where("id = ?", existing.ID).Update("google_email_confirmed", user.GoogleEmailConfirmed).Error
+			if err != nil {
+				return err
+			}
+		}
 		return UserExists
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -96,9 +134,7 @@ func (u *UserRepo) UpsertLocalPassword(email string, hash string, name string) (
 	err := db.Where("email = ?", email).First(existing).Error
 	if err == nil {
 		// Account exists (could be Google) — just add the password
-		existing.PasswordHash = hash
-		existing.EmailVerified = true
-		return existing, db.Save(existing).Error
+		return existing, db.Model(existing).Updates(User{PasswordHash: hash, EmailVerified: true}).Error
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err

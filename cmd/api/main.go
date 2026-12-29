@@ -133,10 +133,15 @@ func getUserProfile(c *gin.Context) {
 		return
 	}
 
+	role := "user"
+	if middleware.IsAdmin(userModel) {
+		role = "admin"
+	}
+
 	c.JSON(200, gin.H{
 		"email":   userModel.Email,
 		"name":    userModel.Name,
 		"picture": userModel.AvatarURL,
-		"role":    "user",
+		"role":    role,
 	})
 }
