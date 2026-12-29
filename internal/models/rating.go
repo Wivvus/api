@@ -1,5 +1,11 @@
 package models
 
+import (
+	"log"
+
+	"gorm.io/gorm"
+)
+
 type Rating struct {
 	EventID uint   `gorm:"primaryKey"`
 	UserID  uint   `gorm:"primaryKey"`
@@ -8,16 +14,33 @@ type Rating struct {
 }
 
 type RatingInfo struct {
-	UserName  string  `json:"user_name"`
-	AvatarURL string  `json:"avatar_url"`
-	Score     int     `json:"score"`
-	Comment   string  `json:"comment,omitempty"`
+	UserName  string `json:"user_name"`
+	AvatarURL string `json:"avatar_url"`
+	Score     int    `json:"score"`
+	Comment   string `json:"comment,omitempty"`
 }
 
 type RatingRepo struct{}
 
+// Upsert returns ErrUserDeleted if the user no longer exists.
 func (r *RatingRepo) Upsert(rating *Rating) error {
-	return db.Save(rating).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := keepUser(tx, rating.UserID); err != nil {
+			return err
+		}
+		return tx.Save(rating).Error
+	})
+}
+
+// DeleteRatingsOfDeletedUsers permanently deletes the ratings of users who were deleted before
+// that also deleted their ratings.
+func DeleteRatingsOfDeletedUsers() {
+	result := db.Exec("DELETE FROM ratings WHERE user_id IN (SELECT id FROM users WHERE deleted_at IS NOT NULL)")
+	if result.Error != nil {
+		log.Printf("failed to delete the ratings of deleted users: %v", result.Error)
+	} else if result.RowsAffected > 0 {
+		log.Printf("deleted %d ratings of deleted users", result.RowsAffected)
+	}
 }
 
 func (r *RatingRepo) FindByEventAndUser(eventID, userID uint) *Rating {

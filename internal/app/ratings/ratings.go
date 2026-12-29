@@ -1,6 +1,7 @@
 package ratings
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -58,7 +59,10 @@ func rate(c *gin.Context) {
 		Score:   body.Score,
 		Comment: body.Comment,
 	}
-	if err := rr.Upsert(rating); err != nil {
+	if err := rr.Upsert(rating); errors.Is(err, models.ErrUserDeleted) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
+	} else if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save rating"})
 		return
 	}

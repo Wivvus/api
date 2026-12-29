@@ -94,9 +94,9 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - `POST /admin/users/search` lists all users in pages, with `page` and `per_page` in the address. The search is `q` in the body, because the address of each request is logged and people search by email address. Keep email addresses out of addresses and logs
 - `GET /admin/user/:id` has the user and what deleting them affects. `PUT` changes only the name, with the rules for signing up. `logins` says what the account has (`password`, `google`), which `Provider` doesn't. Never return the hash or Google ID
 - `DELETE /admin/user/:id` does the same as deleting your own account, and also emails the user and everyone attending about each of the user's upcoming events, as when an admin deletes the event. Deleting your own account emails nobody. An admin can't delete their own account here
-- The ratings that a deleted user gave stay visible, with their name
+- Deleting an account, in either way, also permanently deletes the ratings and comments it gave, so they no longer count in any average. Ratings that others gave to its events stay in the database, but aren't shown. At each start, `DeleteRatingsOfDeletedUsers` does the same for accounts that were deleted before this existed
 
-**Locks:** to avoid deadlocks, a transaction locks at most one user, then events, then attendances (`deleteUser`). Anything that adds an event or attendance calls `keepUser` first, so that a user who is being deleted leaves nothing behind.
+**Locks:** to avoid deadlocks, a transaction locks at most one user, then events, then attendances (`deleteUser`). Anything that adds an event, attendance or rating calls `keepUser` first, so that a user who is being deleted leaves nothing behind.
 
 **Record of admin changes:** the `admin_actions` table (`models.AdminAction`). There is no page to view it.
 - Save it with `recordAdminAction` in the same transaction as the change, so that a change that can't be recorded isn't made. An edit that changes nothing isn't recorded

@@ -157,7 +157,7 @@ func (u *UserRepo) UpsertLocalPassword(email string, hash string, name string) (
 	return user, db.Create(user).Error
 }
 
-// Delete deletes a user along with their events. It returns the keys of the
+// Delete deletes a user along with their events and the ratings they gave. It returns the keys of the
 // events' stored GPX files, which are no longer used and should be deleted.
 func (u *UserRepo) Delete(userID uint) (gpxKeys []string, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
@@ -190,6 +190,9 @@ func lockUserAndEvents(tx *gorm.DB, userID uint) (user *User, events Events, err
 // deleteUser does the work of Delete, after lockUserAndEvents.
 func deleteUser(tx *gorm.DB, userID uint) (gpxKeys []string, err error) {
 	if err := tx.Where("user_id = ?", userID).Delete(&Attendance{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Where("user_id = ?", userID).Delete(&Rating{}).Error; err != nil {
 		return nil, err
 	}
 	if gpxKeys, err = deleteEvents(tx, "creator_user_id = ?", userID); err != nil {

@@ -300,7 +300,6 @@ func TestAdminDeletesUser(t *testing.T) {
 	a.attend(loop, bo, shared)
 	a.attend(past, a.user("Di", "di@example.com"))
 	a.attend(theirs, ana, cy)
-	a.db.Create(&models.Rating{EventID: theirs.ID, UserID: ana.ID, Score: 4, Comment: "Nice"})
 	for _, ride := range []*models.Event{loop, past} {
 		if w := a.upload(a.admin, "/admin"+path(ride)+"/gpx"); w.Code != http.StatusOK {
 			t.Fatalf("got %d %s", w.Code, w.Body)
@@ -339,10 +338,6 @@ func TestAdminDeletesUser(t *testing.T) {
 	}
 	if ar := (&models.AttendanceRepo{}); ar.CountForEvent(theirs.ID) != 2 || ar.IsAttending(theirs.ID, ana.ID) {
 		t.Error("the user still attends an event")
-	}
-	// The panel says that these stay.
-	if ratings := (&models.RatingRepo{}).ForEvent(theirs.ID); len(ratings) != 1 || ratings[0].UserName != "Ana" || ratings[0].Comment != "Nice" {
-		t.Errorf("ratings: %+v", ratings)
 	}
 
 	a.send(ana, http.MethodPost, path(theirs)+"/attend", "", http.StatusUnauthorized)
@@ -410,6 +405,7 @@ func TestUserChangesThatCannotBeRecordedAreNotMade(t *testing.T) {
 	ride, theirs := a.event(models.SportRide, "Loop", futureStart, ana), a.event(models.SportRun, "Theirs", futureStart, bo)
 	a.attend(ride, bo)
 	a.attend(theirs, ana)
+	a.db.Create(&models.Rating{EventID: theirs.ID, UserID: ana.ID, Score: 4, Comment: "Nice"})
 	if w := a.upload(ana, path(ride)+"/gpx"); w.Code != http.StatusOK {
 		t.Fatalf("got %d %s", w.Code, w.Body)
 	}
@@ -427,6 +423,9 @@ func TestUserChangesThatCannotBeRecordedAreNotMade(t *testing.T) {
 	a.send(ana, http.MethodGet, path(ride), "", http.StatusOK)
 	if !(&models.AttendanceRepo{}).IsAttending(theirs.ID, ana.ID) || a.routeKey(ride) != key {
 		t.Error("the attendance or route changed")
+	}
+	if rating := (&models.RatingRepo{}).FindByEventAndUser(theirs.ID, ana.ID); rating == nil || rating.Comment != "Nice" {
+		t.Errorf("the rating changed: %+v", rating)
 	}
 	a.expectFiles(key)
 	if sent := a.sentTo(); len(sent) > 0 {

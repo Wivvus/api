@@ -70,4 +70,5 @@ func ConnectDB(dsn string) {
 	}
 
 	BackfillEventTimezones()
+	DeleteRatingsOfDeletedUsers()
 }
