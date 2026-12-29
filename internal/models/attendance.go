@@ -1,10 +1,10 @@
 package models
 
 import (
+	"errors"
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Attendance struct {
@@ -14,6 +14,9 @@ type Attendance struct {
 	ReminderSent       bool
 	RatingReminderSent bool
 }
+
+// ErrEventFull means that an event has as many people as its organiser allows.
+var ErrEventFull = errors.New("event is full")
 
 type AttendeeInfo struct {
 	Name       string  `json:"name"`
@@ -25,38 +28,50 @@ type AttendeesResponse struct {
 	Attendees   []*AttendeeInfo `json:"attendees"`
 	IsAttending bool            `json:"is_attending"`
 	MyOptionID  *uint           `json:"my_option_id"`
+	// MaxAttendees belongs with the number of attendees, as the organiser may just have changed it.
+	MaxAttendees *int `json:"max_attendees"`
 }
 
 type AttendanceRepo struct{}
 
-// Attend returns gorm.ErrRecordNotFound if the event no longer exists, and ErrUserDeleted if
-// the user doesn't.
+// Attend adds an attendee, or changes the option of someone who already is one. It returns
+// ErrEventFull if there is no place for someone new, gorm.ErrRecordNotFound if the event no
+// longer exists, and ErrUserDeleted if the user doesn't.
 func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := keepUser(tx, userID); err != nil {
 			return err
 		}
 		// If the event is being deleted, this waits and then doesn't find it. Otherwise that
-		// person would be missing from the emails about it.
-		err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Select("id").First(&Event{}, eventID).Error
+		// person would be missing from the emails about it. People also join one at a time, so
+		// that two of them can't both take the last place.
+		event, err := lockEvent(tx, eventID)
 		if err != nil {
 			return err
 		}
-		return attend(tx, eventID, userID, optionID)
+		return attend(tx, event, userID, optionID)
 	})
 }
 
-func attend(tx *gorm.DB, eventID, userID uint, optionID *uint) error {
-	var event Event
-	tx.First(&event, eventID)
+// attend does the work of Attend, for an event that is locked or new.
+func attend(tx *gorm.DB, event *Event, userID uint, optionID *uint) error {
 	reminderSent := !event.StartTime.IsZero() && event.StartTime.Before(time.Now().Add(12*time.Hour))
 
 	var existing Attendance
-	result := tx.Where("event_id = ? AND user_id = ?", eventID, userID).First(&existing)
+	result := tx.Where("event_id = ? AND user_id = ?", event.ID, userID).First(&existing)
 	if result.Error != nil {
 		// Not found — create
+		if event.MaxAttendees != nil {
+			count, err := countForEvent(tx, event.ID)
+			if err != nil {
+				return err
+			}
+			if count >= int64(*event.MaxAttendees) {
+				return ErrEventFull
+			}
+		}
 		return tx.Create(&Attendance{
-			EventID:       eventID,
+			EventID:       event.ID,
 			UserID:        userID,
 			EventOptionID: optionID,
 			ReminderSent:  reminderSent,
@@ -99,9 +114,14 @@ func (a *AttendanceRepo) IsAttending(eventID, userID uint) bool {
 }
 
 func (a *AttendanceRepo) CountForEvent(eventID uint) int64 {
-	var count int64
-	db.Model(&Attendance{}).Where("event_id = ?", eventID).Count(&count)
+	count, _ := countForEvent(db, eventID)
 	return count
+}
+
+// countForEvent returns the number of people that is shown, and that a limit applies to.
+func countForEvent(tx *gorm.DB, eventID uint) (count int64, err error) {
+	err = tx.Model(&Attendance{}).Where("event_id = ?", eventID).Count(&count).Error
+	return count, err
 }
 
 func (a *AttendanceRepo) MyOptionID(eventID, userID uint) *uint {

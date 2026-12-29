@@ -301,14 +301,18 @@ func TestMigrateExistingEvents(t *testing.T) {
 	connectPostgres(t)
 	mustCreate(t, newRun(1, "", "Before"))
 	mustCreate(t, newRun(1, "", "Before"))
-	// The schema without creation keys.
-	if err := db.Exec("ALTER TABLE events DROP COLUMN creation_key").Error; err != nil {
+	// The schema without creation keys and limits.
+	if err := db.Exec("ALTER TABLE events DROP COLUMN creation_key, DROP COLUMN max_attendees").Error; err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
 		if err := db.AutoMigrate(&Event{}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	var limited int64
+	if db.Model(&Event{}).Where("max_attendees IS NOT NULL").Count(&limited); limited != 0 {
+		t.Errorf("%d existing runs have a limit", limited)
 	}
 	mustCreate(t, newRun(1, testKey, "After"))
 	err := db.Create(newRun(1, testKey, "After")).Error

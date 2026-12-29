@@ -75,6 +75,7 @@ func eventChanges(old, edited *Event, oldRide, editedRide *RideDetails, oldOptio
 	add("pace_min_km", old.PaceMinKm != edited.PaceMinKm, old.PaceMinKm, edited.PaceMinKm)
 	add("all_paces", old.AllPaces != edited.AllPaces, old.AllPaces, edited.AllPaces)
 	add("location", old.Location != edited.Location, old.Location, edited.Location)
+	add("max_attendees", !equalOrNil(old.MaxAttendees, edited.MaxAttendees), old.MaxAttendees, edited.MaxAttendees)
 	// Empty options aren't saved.
 	editedOptions = slices.DeleteFunc(slices.Clone(editedOptions), func(text string) bool { return text == "" })
 	add("options", !slices.Equal(oldOptions, editedOptions), oldOptions, editedOptions)
@@ -86,4 +87,8 @@ func eventChanges(old, edited *Event, oldRide, editedRide *RideDetails, oldOptio
 		add("route_url", oldRide.RouteURL != editedRide.RouteURL, oldRide.RouteURL, editedRide.RouteURL)
 	}
 	return changes
+}
+
+func equalOrNil(a, b *int) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
 }

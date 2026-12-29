@@ -15,6 +15,14 @@ const (
 	SportRide = "ride"
 )
 
+const (
+	minMaxAttendees = 2 // the organiser and someone else
+	maxMaxAttendees = 10000
+)
+
+// ErrInvalidMaxAttendees is safe to send to the client.
+var ErrInvalidMaxAttendees = errors.New("the maximum number of people must be a whole number between 2 and 10,000, or empty for no limit")
+
 type Events []*Event
 
 func (e Events) ToAPI() []*EventAPIDecorator {
@@ -49,6 +57,9 @@ type Event struct {
 	Location      Location  `json:"location" gorm:"embedded"`
 	CreatorUserID uint      `json:"creator_id" gorm:"uniqueIndex:idx_events_creation_key,priority:1"`
 	Timezone      string    `json:"timezone"`
+	// MaxAttendees limits how many people can join, including the organiser. Nil means no
+	// limit. Requests are read separately, to tell a missing value from null.
+	MaxAttendees *int `json:"-"`
 	// CreationKey identifies the form that the event was created from, so that a
 	// repeated request doesn't create it again. Nil if the client sent no key.
 	CreationKey *string `json:"-" gorm:"size:64;uniqueIndex:idx_events_creation_key,priority:2"`
@@ -71,6 +82,7 @@ type EventAPIDecorator struct {
 	CreatorName      string            `json:"creator_name"`
 	CreatorAvatarURL string            `json:"creator_avatar_url"`
 	AttendeeCount    int64             `json:"attendee_count"`
+	MaxAttendees     *int              `json:"max_attendees"` // null for no limit
 	CreatorRating    *float64          `json:"creator_rating"`
 	Options          []*EventOptionAPI `json:"options"`
 }
@@ -110,6 +122,7 @@ func (e *Event) toAPI(ride *RideDetails) *EventAPIDecorator {
 		CreatorName:      creatorName,
 		CreatorAvatarURL: creatorAvatarURL,
 		AttendeeCount:    ar.CountForEvent(e.ID),
+		MaxAttendees:     e.MaxAttendees,
 		CreatorRating:    rr.AverageForCreator(e.CreatorUserID),
 		Options:          or.ForEvent(e.ID),
 	}
@@ -192,7 +205,7 @@ func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) (c
 			return err
 		}
 		created = true
-		return attend(tx, event.ID, event.CreatorUserID, nil)
+		return attend(tx, event, event.CreatorUserID, nil)
 	})
 	return created && err == nil, err
 }
@@ -241,7 +254,7 @@ func updateEvent(tx *gorm.DB, event *Event, ride *RideDetails, options []string)
 	// Columns are listed because GORM otherwise skips zero values.
 	result := tx.Model(event).
 		Clauses(clause.Returning{}).
-		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long").
+		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long", "MaxAttendees").
 		Updates(event)
 	if result.Error != nil {
 		return result.Error
@@ -350,6 +363,9 @@ func validateEvent(e *Event, ride *RideDetails, allowPast bool) error {
 	}
 	if !allowPast && e.StartTime.Before(time.Now()) {
 		return fmt.Errorf("start time must be in the future")
+	}
+	if e.MaxAttendees != nil && (*e.MaxAttendees < minMaxAttendees || *e.MaxAttendees > maxMaxAttendees) {
+		return ErrInvalidMaxAttendees
 	}
 	switch e.Sport {
 	case SportRun:

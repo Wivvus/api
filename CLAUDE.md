@@ -90,6 +90,10 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - Deleting an upcoming event emails its organiser and everyone attending, one email per address. Edits, and deleting a past event, email nobody
 - `Attend` locks the event, so that nobody can join while it is being deleted and miss the email
 
+**Limit on the number of people:** `max_attendees` on every sport's events, from 2 to 10,000, or null for no limit. The organiser counts.
+- `Attend` checks it for new people only, under an exclusive lock on the event, and returns `ErrEventFull` (409). Count with `countForEvent`, so that "full" always matches the `attendee_count` that people see
+- An edit without `max_attendees` keeps the limit, as pages opened before it existed don't send it; `null` removes it. Lowering it removes nobody
+
 **Managing users as an admin** (`app/events/admin_users.go`, `models/admin_user.go`):
 - `POST /admin/users/search` lists all users in pages, with `page` and `per_page` in the address. The search is `q` in the body, because the address of each request is logged and people search by email address. Keep email addresses out of addresses and logs
 - `GET /admin/user/:id` has the user and what deleting them affects. `PUT` changes only the name, with the rules for signing up. `logins` says what the account has (`password`, `google`), which `Provider` doesn't. Never return the hash or Google ID

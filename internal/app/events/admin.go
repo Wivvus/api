@@ -154,6 +154,9 @@ func adminUpdate(ctx *gin.Context) {
 		return
 	}
 	body.Event.Model = existing.Model
+	if !body.MaxAttendees.sent {
+		body.Event.MaxAttendees = existing.MaxAttendees
+	}
 
 	er := models.EventRepo{}
 	err := er.UpdateAsAdmin(admin, &body.Event, body.Ride, body.Options)

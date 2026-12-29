@@ -1,6 +1,7 @@
 package events
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -42,6 +43,21 @@ type eventBody struct {
 	Options        []string            `json:"options"`
 	StartTimeLocal string              `json:"start_time_local"`
 	CreationKey    *string             `json:"creation_key"` // only used when creating
+	MaxAttendees   maxAttendees        `json:"max_attendees"`
+}
+
+// maxAttendees tells a missing value from null, which removes the limit.
+type maxAttendees struct {
+	sent  bool
+	value *int
+}
+
+func (m *maxAttendees) UnmarshalJSON(data []byte) error {
+	*m = maxAttendees{sent: true}
+	if json.Unmarshal(data, &m.value) != nil {
+		return models.ErrInvalidMaxAttendees
+	}
+	return nil
 }
 
 // bindEvent reads and validates an event of the given sport from the request.
@@ -74,6 +90,7 @@ func readEvent(ctx *gin.Context, sport string) *eventBody {
 	// Never trust a client-supplied ID: it could refer to someone else's event.
 	body.Event.Model = gorm.Model{}
 	body.Event.Sport = sport
+	body.Event.MaxAttendees = body.MaxAttendees.value
 	if sport == models.SportRide {
 		// Pace only applies to runs.
 		body.Event.PaceMinKm = 0
@@ -158,6 +175,9 @@ func update(ctx *gin.Context) {
 	}
 	body.Event.Model = existing.Model
 	body.Event.CreatorUserID = existing.CreatorUserID
+	if !body.MaxAttendees.sent {
+		body.Event.MaxAttendees = existing.MaxAttendees
+	}
 
 	er := models.EventRepo{}
 	respondToUpdate(ctx, &body.Event, er.Update(&body.Event, body.Ride, body.Options))
@@ -204,9 +224,10 @@ func attendees(ctx *gin.Context) {
 	event := ctx.MustGet("event").(*models.Event)
 	ar := models.AttendanceRepo{}
 	ctx.JSON(http.StatusOK, models.AttendeesResponse{
-		Attendees:   ar.AttendeesForEvent(event.ID),
-		IsAttending: ar.IsAttending(event.ID, user.ID),
-		MyOptionID:  ar.MyOptionID(event.ID, user.ID),
+		Attendees:    ar.AttendeesForEvent(event.ID),
+		IsAttending:  ar.IsAttending(event.ID, user.ID),
+		MyOptionID:   ar.MyOptionID(event.ID, user.ID),
+		MaxAttendees: event.MaxAttendees,
 	})
 }
 
@@ -227,6 +248,9 @@ func attend(ctx *gin.Context) {
 	alreadyAttending := ar.IsAttending(event.ID, user.ID)
 	if err := ar.Attend(event.ID, user.ID, body.OptionID); errors.Is(err, gorm.ErrRecordNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return
+	} else if errors.Is(err, models.ErrEventFull) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": "this " + event.Sport + " is full"})
 		return
 	} else if errors.Is(err, models.ErrUserDeleted) {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
