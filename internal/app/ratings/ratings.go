@@ -11,7 +11,7 @@ import (
 )
 
 func ConfigureRouter(r *gin.Engine) {
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+	for _, sport := range models.Sports {
 		event := middleware.EventRequired(sport)
 		r.POST("/"+sport+"/:id/rate", middleware.AuthRequired(), event, rate)
 		r.GET("/"+sport+"/:id/ratings", event, getRatings)

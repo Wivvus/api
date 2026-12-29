@@ -88,7 +88,7 @@ On the **Environment Variables** screen, add the following. Mark sensitive value
 | `SMTP_FROM` | Your Gmail address | No |
 | `APP_URL` | Your frontend URL e.g. `https://wivvus.com` | No |
 | `ALLOWED_ORIGINS` | Your frontend URL e.g. `https://wivvus.com`. Separate several with commas, without spaces. Each sport site that is switched on must be here too; see `docs/sport-sites.md` in the web repository | No |
-| `GEOCODER_URL` | Optional: looks up the addresses of runs and rides, e.g. `https://nominatim.openstreetmap.org`. See `CLAUDE.md` | No |
+| `GEOCODER_URL` | Optional: looks up the addresses of events, e.g. `https://nominatim.openstreetmap.org`. See `CLAUDE.md` | No |
 | `ADMIN_EMAILS` | Optional: the email addresses of the site's admins, separated by commas. See [Choosing the admins](#choosing-the-admins) | Yes |
 
 ### Finding database connection details
@@ -186,7 +186,7 @@ Admins log in with their normal account. Set `ADMIN_EMAILS` to their email addre
 zoe@example.com, ana@example.com
 ```
 
-- Admins can edit and delete everyone's runs and rides. Each change is recorded in the `admin_actions` table.
+- Admins can edit and delete everyone's events. Each change is recorded in the `admin_actions` table.
 - Nobody is an admin if it is empty or missing.
 - To end someone's access, remove their address. It ends as soon as the change is deployed.
 - The address must be the one shown on the person's account page, and it must be confirmed. For an account that has only a password it always is. Someone who has ever signed in with Google should log out and sign in with Google once more, if they haven't since this setting was added to the API.

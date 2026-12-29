@@ -49,7 +49,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 |---------|---------------|
 | `app/` | Wires together sub-routers from `auth`, `events`, `ratings`, and has the `/admin` group |
 | `app/auth/` | `/auth/*` and `/user/*` routes — registration, login, Google OAuth, avatar upload, password management |
-| `app/events/` | `/run/*`, `/ride/*` and `/events` routes — CRUD, attend/drop, attendees list. `admin.go` has the admin routes for events, and `admin_users.go` those for users |
+| `app/events/` | `/run/*`, `/ride/*`, `/padel/*` and `/events` routes — CRUD, attend/drop, attendees list. `admin.go` has the admin routes for events, and `admin_users.go` those for users |
 | `app/ratings/` | `/event/:id/rate`, `/event/:id/ratings`, `/user/:id/ratings` |
 | `models/` | GORM models + repo structs. `ConnectDB` runs `AutoMigrate`. Single package-level `db *gorm.DB` shared by all repos. |
 | `middleware/` | `AuthRequired()` — verifies local JWT or Google OIDC token; sets `"user"` in gin context. `AdminRequired()` — goes after it on every admin route. `InitAuth` must be called at startup with `GOOGLE_OAUTH_CLIENT_ID`. |
@@ -83,9 +83,15 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - It uses the user in the database and the current setting on each request. Never put the role in a login token
 - An account that is linked to Google counts from the next sign-in with Google after the API knows about confirmed addresses, and for as long as the address of the Google account is the one stored here. Setting a password doesn't change that
 
+**Sports:** `run`, `ride` and `padel` (`models.Sports`), decided by the route.
+- What only one sport has is in its own table and in an object with the name of the sport, in requests and responses: `ride` (`ride_details`) and `padel` (`padel_details`). `models.SportDetails` carries both. "Not a ride" doesn't mean a run: name the sport that something is for
+- `padel` has `level` (`beginner`, `intermediate`, `advanced`, `all`), `duration_minutes` (30 to 480), `court_booked`, `court_payment` (whether there is anything to pay towards the court) and `court_cost` (optional text, emptied if there is nothing to pay). A request that leaves out `court_booked` or `court_payment` is refused, never taken as no. Padel has no distance, pace or GPX route
+- `GET /events` lists all sports, or the one in `sport`. `/runs` and `/rides` do the same for theirs. A filter only affects the sports that it applies to, and is ignored for the others: `min_pace` and `max_pace` runs, `min_speed`, `max_speed` and `ride_type` rides, `min_length` and `max_length` both of those, and `level` padel, where events for all levels always match
+- Error texts name an event with `models.EventNoun`
+
 **Managing events as an admin** (`app/events/admin.go`, `models/admin_event.go`):
 - `GET /admin/events` lists all events in pages, with `q`, `sport`, `date_from`, `date_to`, `page` and `per_page`. Dates are days on the event's own calendar. It must not return email addresses. `organiser` and `attendee` take a user's ID; `attendee` leaves out the events that they organise themselves
-- `PUT` and `DELETE /admin/run/:id` and `/admin/ride/:id`, and `PUT` and `DELETE /admin/ride/:id/gpx`, also work for past events. The ordinary routes are only for the organiser, also when an admin uses them
+- `PUT` and `DELETE /admin/run/:id`, `/admin/ride/:id` and `/admin/padel/:id`, and `PUT` and `DELETE /admin/ride/:id/gpx`, also work for past events. The ordinary routes are only for the organiser, also when an admin uses them
 - An edit can't change the organiser, sport or ID, and the start time must be in the future unless it stays the same
 - Deleting an upcoming event emails its organiser and everyone attending, one email per address. Edits, and deleting a past event, email nobody
 - `Attend` locks the event, so that nobody can join while it is being deleted and miss the email
@@ -105,7 +111,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 **Record of admin changes:** the `admin_actions` table (`models.AdminAction`). There is no page to view it.
 - Save it with `recordAdminAction` in the same transaction as the change, so that a change that can't be recorded isn't made. An edit that changes nothing isn't recorded
 - `created_at`; `admin_user_id`, `admin_name` and `admin_email` as they were at the time, as the account may be deleted later
-- `action` (`edit` or `delete`), `target_kind` (`run`, `ride` or `user`; other kinds can be added), `target_id`, and `target_name` from before the change
+- `action` (`edit` or `delete`), `target_kind` (`run`, `ride`, `padel` or `user`; other kinds can be added), `target_id`, and `target_name` from before the change
 - `changes`: JSON with only the changed fields, such as `{"name": {"old": "Hills", "new": "Flat"}}`. A GPX route is only `{"gpx_route": "added"}`, `"replaced"` or `"removed"`. For a deleted user it is the `events` deleted with them, each with `id`, `sport` and `name`. Never put a route, its file key, a user's email address, or who attends in it
 
 **Database:**
@@ -118,4 +124,4 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 **Optional env vars:**
 - `ADMIN_EMAILS` — the email addresses of the admins, separated by commas. Spaces and upper or lower case don't matter. Nobody is an admin when it isn't set.
-- `GEOCODER_URL` — base URL of a Nominatim-compatible service, used to look up the addresses of runs and rides from their pins (e.g. `https://nominatim.openstreetmap.org`). Nothing is looked up when it isn't set. Leave it unset for local development. The public service must be used within its [usage policy](https://operations.osmfoundation.org/policies/nominatim/): keep the low request rate, and credit OpenStreetMap wherever addresses are shown.
+- `GEOCODER_URL` — base URL of a Nominatim-compatible service, used to look up the addresses of events from their pins (e.g. `https://nominatim.openstreetmap.org`). Nothing is looked up when it isn't set. Leave it unset for local development. The public service must be used within its [usage policy](https://operations.osmfoundation.org/policies/nominatim/): keep the low request rate, and credit OpenStreetMap wherever addresses are shown.

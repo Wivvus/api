@@ -22,13 +22,14 @@ func filterSQL(t *testing.T, f Filters) string {
 
 func TestApplyFilters(t *testing.T) {
 	const join = "LEFT JOIN ride_details"
+	const padelJoin = "LEFT JOIN padel_details"
 	cases := []struct {
 		name    string
 		filters Filters
 		want    []string
 		notWant []string
 	}{
-		{"all sports", Filters{}, nil, []string{"sport", join}},
+		{"all sports", Filters{}, nil, []string{"sport", join, padelJoin}},
 		{"runs", Filters{Sport: SportRun}, []string{"sport = 'run'"}, []string{join}},
 		{"pace leaves other sports alone", Filters{MinPace: 5, MaxPace: 6}, []string{
 			"AND (sport <> 'run' OR all_paces = true OR pace_min_km >= 5)",
@@ -39,6 +40,14 @@ func TestApplyFilters(t *testing.T) {
 			"AND (sport <> 'ride' OR all_speeds = true OR avg_speed_kmh >= 20)",
 			"AND (sport <> 'ride' OR all_speeds = true OR avg_speed_kmh <= 30)",
 		}, nil},
+		{"length leaves padel alone", Filters{MinLength: 5, MaxLength: 10}, []string{
+			"AND (sport = 'padel' OR distance_km >= 5)",
+			"AND (sport = 'padel' OR distance_km <= 10)",
+		}, []string{join, padelJoin}},
+		{"level leaves other sports alone", Filters{Level: PadelLevelBeginner}, []string{
+			padelJoin, "AND (sport <> 'padel' OR padel_details.level IN ('beginner','all'))",
+		}, []string{join}},
+		{"level with ride type", Filters{Level: PadelLevelBeginner, RideType: RideTypeRoad}, []string{join, padelJoin}, nil},
 		{"ride type", Filters{Sport: SportRide, RideType: RideTypeGravel}, []string{
 			join, "sport = 'ride'", "AND (sport <> 'ride' OR ride_type = 'gravel')",
 		}, nil},

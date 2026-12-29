@@ -478,7 +478,7 @@ func testSimultaneousUserDeletions(t *testing.T) {
 	for i := range 10 {
 		wg.Go(func() {
 			event := &models.Event{Sport: models.SportRun, Name: fmt.Sprintf("New %d", i), StartTime: futureStart, CreatorUserID: ana.ID}
-			_, err := (&models.EventRepo{}).Create(event, nil, nil)
+			_, err := (&models.EventRepo{}).Create(event, models.SportDetails{}, nil)
 			if err == nil {
 				mu.Lock()
 				defer mu.Unlock()

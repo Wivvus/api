@@ -15,8 +15,9 @@ import (
 
 const testKey = "0123456789abcdef"
 
-func createRun(ctx *gin.Context)  { create(ctx, models.SportRun) }
-func createRide(ctx *gin.Context) { create(ctx, models.SportRide) }
+func createRun(ctx *gin.Context)   { create(ctx, models.SportRun) }
+func createRide(ctx *gin.Context)  { create(ctx, models.SportRide) }
+func createPadel(ctx *gin.Context) { create(ctx, models.SportPadel) }
 
 // updateSaved does what the router does before calling update.
 func updateSaved(ctx *gin.Context) {
@@ -29,12 +30,13 @@ func updateSaved(ctx *gin.Context) {
 	update(ctx)
 }
 
-// send calls a handler as user 1 with a valid run or ride, plus the given JSON fields.
+// send calls a handler as user 1 with a valid run, ride or padel event, plus the given JSON fields.
 func send(handler gin.HandlerFunc, id, fields string) *httptest.ResponseRecorder {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(w)
-	body := `{"name":"Hill reps","start_time_local":"2099-06-01T09:00","location":{"lat":51.5,"long":-0.1},"ride":{"ride_type":"road"}` + fields + `}`
+	body := `{"name":"Hill reps","start_time_local":"2099-06-01T09:00","location":{"lat":51.5,"long":-0.1},"ride":{"ride_type":"road"},` +
+		`"padel":{"level":"all","duration_minutes":90,"court_booked":true,"court_payment":false}` + fields + `}`
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(body))
 	ctx.Params = gin.Params{{Key: "id", Value: id}}
 	ctx.Set("user", &models.User{Model: gorm.Model{ID: 1}})
@@ -55,7 +57,7 @@ func TestCreateChecksKey(t *testing.T) {
 		`,"creation_key":"` + testKey + `!"`: http.StatusBadRequest,
 	}
 	for fields, status := range tests {
-		for sport, handler := range map[string]gin.HandlerFunc{"run": createRun, "ride": createRide} {
+		for sport, handler := range map[string]gin.HandlerFunc{"run": createRun, "ride": createRide, "padel": createPadel} {
 			if w := send(handler, "", fields); w.Code != status {
 				t.Errorf("%s %q: status = %d, want %d (%s)", sport, fields, w.Code, status, w.Body)
 			}
@@ -65,7 +67,8 @@ func TestCreateChecksKey(t *testing.T) {
 
 func TestRepeatedCreate(t *testing.T) {
 	t.Run("run", func(t *testing.T) { testRepeatedCreate(t, createRun, createRide) })
-	t.Run("ride", func(t *testing.T) { testRepeatedCreate(t, createRide, createRun) })
+	t.Run("ride", func(t *testing.T) { testRepeatedCreate(t, createRide, createPadel) })
+	t.Run("padel", func(t *testing.T) { testRepeatedCreate(t, createPadel, createRun) })
 }
 
 func testRepeatedCreate(t *testing.T, create, createOther gin.HandlerFunc) {

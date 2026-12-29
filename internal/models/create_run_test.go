@@ -70,7 +70,7 @@ func newRun(creator uint, key, name string) *Event {
 func mustCreate(t *testing.T, run *Event, options ...string) (created bool) {
 	t.Helper()
 	er := EventRepo{}
-	created, err := er.Create(run, nil, options)
+	created, err := er.Create(run, SportDetails{}, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestCreateRunSimultaneously(t *testing.T) {
 		wg.Go(func() {
 			er := EventRepo{}
 			runs[i] = newRun(1, testKey, "Hill reps")
-			created[i], errs[i] = er.Create(runs[i], nil, []string{"5 km", "10 km"})
+			created[i], errs[i] = er.Create(runs[i], SportDetails{}, []string{"5 km", "10 km"})
 			// Everything must be there as soon as any of the requests is answered.
 			or, ar := EventOptionRepo{}, AttendanceRepo{}
 			if n := len(or.ForEvent(runs[i].ID)); n != 2 {
@@ -206,7 +206,7 @@ func TestRepeatedCreateRunRefused(t *testing.T) {
 		{"edited", func(run *Event) error {
 			er := EventRepo{}
 			run.Name = "Edited"
-			return er.Update(run, nil, nil)
+			return er.Update(run, SportDetails{}, nil)
 		}, ErrRepeatEdited},
 	}
 	for _, tt := range tests {
@@ -220,7 +220,7 @@ func TestRepeatedCreateRunRefused(t *testing.T) {
 			before, after := Event{}, Event{}
 			db.Unscoped().First(&before)
 			er := EventRepo{}
-			created, err := er.Create(newRun(1, testKey, "Hill reps"), nil, nil)
+			created, err := er.Create(newRun(1, testKey, "Hill reps"), SportDetails{}, nil)
 			if created || err != tt.want {
 				t.Errorf("Create = %v, %v, want false, %v", created, err, tt.want)
 			}
@@ -250,7 +250,7 @@ func TestCreateRunWaitsForFirstRequest(t *testing.T) {
 			go func() {
 				er := EventRepo{}
 				var err error
-				created, err = er.Create(second, nil, []string{"5 km"})
+				created, err = er.Create(second, SportDetails{}, []string{"5 km"})
 				done <- err
 			}()
 			waitForLock(t, done)

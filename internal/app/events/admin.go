@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ const (
 func ConfigureAdminRouter(admin *gin.RouterGroup) {
 	admin.GET("/events", adminList)
 	configureAdminUserRouter(admin)
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+	for _, sport := range models.Sports {
 		event := middleware.EventRequired(sport)
 		admin.PUT("/"+sport+"/:id", event, adminUpdate)
 		admin.DELETE("/"+sport+"/:id", event, adminDelete)
@@ -91,12 +92,12 @@ func parseAdminListQuery(rawQuery string) (*adminListQuery, error) {
 		return nil, err
 	}
 
-	switch sport := params.Get("sport"); sport {
-	case "", "all":
-	case models.SportRun, models.SportRide:
+	switch sport := params.Get("sport"); {
+	case sport == "" || sport == "all":
+	case slices.Contains(models.Sports, sport):
 		q.filters.Sport = sport
 	default:
-		return nil, errors.New("sport must be one of all, run, ride")
+		return nil, errors.New("sport must be one of all, " + models.SportNames)
 	}
 
 	for name, date := range map[string]**time.Time{"date_from": &q.filters.DateFrom, "date_to": &q.filters.DateTo} {
@@ -159,7 +160,7 @@ func adminUpdate(ctx *gin.Context) {
 	}
 
 	er := models.EventRepo{}
-	err := er.UpdateAsAdmin(admin, &body.Event, body.Ride, body.Options)
+	err := er.UpdateAsAdmin(admin, &body.Event, body.details(), body.Options)
 	var invalid models.InvalidEditError
 	if errors.As(err, &invalid) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": invalid.Error()})
@@ -180,7 +181,7 @@ func adminDelete(ctx *gin.Context) {
 	}
 	if err != nil {
 		log.Printf("failed to delete %s %d as an admin: %v", existing.Sport, existing.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete " + existing.Sport})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete " + models.EventNoun(existing.Sport)})
 		return
 	}
 	storage.DeleteGPX(deletion.GPXKeys...)

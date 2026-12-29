@@ -47,7 +47,7 @@ func buildMessage(from, to, subject, body string) []byte {
 		headerValue(from), headerValue(to), encodeSubject(subject), body))
 }
 
-// SendEventReminder emails a reminder; sport is "run" or "ride", and startTime should already be in the event's timezone.
+// SendEventReminder emails a reminder; sport is "run", "ride" or "padel", and startTime should already be in the event's timezone.
 func SendEventReminder(toEmail, name, sport, eventName string, startTime time.Time, eventURL string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
@@ -79,7 +79,7 @@ See you on the %s!`, name, eventName, startTime.Format("Monday 2 January 2006 at
 	return sendMail(addr, auth, from, toEmail, msg)
 }
 
-// SendRatingReminder asks for a rating; sport is "run" or "ride".
+// SendRatingReminder asks for a rating; sport is "run", "ride" or "padel".
 func SendRatingReminder(toEmail, name, sport, eventName, creatorName, eventURL string) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")
@@ -120,7 +120,7 @@ Your feedback helps other %s find great events.`, name, ownerPossessive, eventNa
 	return sendMail(addr, auth, from, toEmail, msg)
 }
 
-// SendEventCancelled says that Wivvus has removed an event; sport is "run" or "ride", and startTime should already be in the event's timezone.
+// SendEventCancelled says that Wivvus has removed an event; sport is "run", "ride" or "padel", and startTime should already be in the event's timezone.
 func SendEventCancelled(toEmail, name, sport, eventName string, startTime time.Time) error {
 	host := os.Getenv("SMTP_HOST")
 	port := os.Getenv("SMTP_PORT")

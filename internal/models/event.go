@@ -11,11 +11,6 @@ import (
 )
 
 const (
-	SportRun  = "run"
-	SportRide = "ride"
-)
-
-const (
 	minMaxAttendees = 2 // the organiser and someone else
 	maxMaxAttendees = 10000
 )
@@ -28,17 +23,17 @@ type Events []*Event
 func (e Events) ToAPI() []*EventAPIDecorator {
 	ret := []*EventAPIDecorator{}
 
-	rideIDs := []uint{}
+	ids := map[string][]uint{}
 	for _, ev := range e {
-		if ev.Sport == SportRide {
-			rideIDs = append(rideIDs, ev.ID)
-		}
+		ids[ev.Sport] = append(ids[ev.Sport], ev.ID)
 	}
 	rdr := &RideDetailsRepo{}
-	rides := rdr.ForEvents(rideIDs)
+	rides := rdr.ForEvents(ids[SportRide])
+	pdr := &PadelDetailsRepo{}
+	padel := pdr.ForEvents(ids[SportPadel])
 
 	for _, ev := range e {
-		ret = append(ret, ev.toAPI(rides[ev.ID]))
+		ret = append(ret, ev.toAPI(SportDetails{Ride: rides[ev.ID], Padel: padel[ev.ID]}))
 	}
 	return ret
 }
@@ -76,6 +71,7 @@ type EventAPIDecorator struct {
 	PaceMinKm        *float64          `json:"pace_min_km,omitempty"` // runs only
 	AllPaces         *bool             `json:"all_paces,omitempty"`   // runs only
 	Ride             *RideDetailsAPI   `json:"ride,omitempty"`        // rides only
+	Padel            *PadelDetailsAPI  `json:"padel,omitempty"`       // padel only
 	Location         Location          `json:"location"`
 	Address          *AddressAPI       `json:"address"`
 	CreatorID        uint              `json:"creator_id"`
@@ -88,15 +84,19 @@ type EventAPIDecorator struct {
 }
 
 func (e *Event) ToAPI() *EventAPIDecorator {
-	var ride *RideDetails
-	if e.Sport == SportRide {
+	details := SportDetails{}
+	switch e.Sport {
+	case SportRide:
 		rdr := &RideDetailsRepo{}
-		ride = rdr.ForEvent(e.ID)
+		details.Ride = rdr.ForEvent(e.ID)
+	case SportPadel:
+		pdr := &PadelDetailsRepo{}
+		details.Padel = pdr.ForEvent(e.ID)
 	}
-	return e.toAPI(ride)
+	return e.toAPI(details)
 }
 
-func (e *Event) toAPI(ride *RideDetails) *EventAPIDecorator {
+func (e *Event) toAPI(details SportDetails) *EventAPIDecorator {
 	ar := &AttendanceRepo{}
 	rr := &RatingRepo{}
 	ur := &UserRepo{}
@@ -126,21 +126,26 @@ func (e *Event) toAPI(ride *RideDetails) *EventAPIDecorator {
 		CreatorRating:    rr.AverageForCreator(e.CreatorUserID),
 		Options:          or.ForEvent(e.ID),
 	}
-	ret.setSportFields(e, ride)
+	ret.setSportFields(e, details)
 	return ret
 }
 
 // setSportFields sets the sport and the fields that only apply to that sport.
-func (d *EventAPIDecorator) setSportFields(e *Event, ride *RideDetails) {
+func (d *EventAPIDecorator) setSportFields(e *Event, details SportDetails) {
 	d.Sport = e.Sport
-	if e.Sport == SportRide {
-		if ride != nil {
-			d.Ride = ride.ToAPI()
+	switch e.Sport {
+	case SportRide:
+		if details.Ride != nil {
+			d.Ride = details.Ride.ToAPI()
 		}
-		return
+	case SportPadel:
+		if details.Padel != nil {
+			d.Padel = details.Padel.ToAPI()
+		}
+	default:
+		d.PaceMinKm = &e.PaceMinKm
+		d.AllPaces = &e.AllPaces
 	}
-	d.PaceMinKm = &e.PaceMinKm
-	d.AllPaces = &e.AllPaces
 }
 
 type EventRepo struct {
@@ -174,11 +179,11 @@ const (
 )
 
 // Create saves a new event with its options, and marks its creator as attending.
-// ride is only used for rides; pass nil for runs. If the creator already has an
-// event with the same creation key, that one is updated instead and created is
-// false, or a RepeatError is returned. If the creator's account no longer exists, the error
-// is ErrUserDeleted. Either everything is saved or nothing is.
-func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) (created bool, err error) {
+// If the creator already has an event with the same creation key, that one is
+// updated instead and created is false, or a RepeatError is returned. If the
+// creator's account no longer exists, the error is ErrUserDeleted. Either
+// everything is saved or nothing is.
+func (e *EventRepo) Create(event *Event, details SportDetails, options []string) (created bool, err error) {
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := keepUser(tx, event.CreatorUserID); err != nil {
 			return err
@@ -194,12 +199,10 @@ func (e *EventRepo) Create(event *Event, ride *RideDetails, options []string) (c
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return repeatCreate(tx, event, func() error { return updateEvent(tx, event, ride, options) })
+			return repeatCreate(tx, event, func() error { return updateEvent(tx, event, details, options) })
 		}
-		if event.Sport == SportRide {
-			if err := saveRideDetails(tx, event.ID, ride); err != nil {
-				return err
-			}
+		if err := saveSportDetails(tx, event, details); err != nil {
+			return err
 		}
 		if err := replaceOptions(tx, event.ID, options); err != nil {
 			return err
@@ -241,16 +244,15 @@ func repeatCreate(tx *gorm.DB, event *Event, update func() error) error {
 
 // Update saves changes to an existing event and its options, and refreshes
 // event with the values as stored, which can differ slightly (e.g. in timestamp
-// precision). ride is only used for rides; pass nil for runs. Either everything
-// is saved or nothing is. It returns gorm.ErrRecordNotFound if the event no
-// longer exists.
-func (e *EventRepo) Update(event *Event, ride *RideDetails, options []string) error {
+// precision). Either everything is saved or nothing is. It returns
+// gorm.ErrRecordNotFound if the event no longer exists.
+func (e *EventRepo) Update(event *Event, details SportDetails, options []string) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		return updateEvent(tx, event, ride, options)
+		return updateEvent(tx, event, details, options)
 	})
 }
 
-func updateEvent(tx *gorm.DB, event *Event, ride *RideDetails, options []string) error {
+func updateEvent(tx *gorm.DB, event *Event, details SportDetails, options []string) error {
 	// Columns are listed because GORM otherwise skips zero values.
 	result := tx.Model(event).
 		Clauses(clause.Returning{}).
@@ -262,16 +264,15 @@ func updateEvent(tx *gorm.DB, event *Event, ride *RideDetails, options []string)
 	if result.RowsAffected == 0 {
 		return gorm.ErrRecordNotFound
 	}
-	if event.Sport == SportRide {
-		if err := saveRideDetails(tx, event.ID, ride); err != nil {
-			return err
-		}
+	if err := saveSportDetails(tx, event, details); err != nil {
+		return err
 	}
 	return replaceOptions(tx, event.ID, options)
 }
 
-// Filters narrows an event listing. The pace filters only affect runs, and the
-// speed and ride type filters only affect rides.
+// Filters narrows an event listing. The pace filters only affect runs, the speed
+// and ride type filters only affect rides, and the level only affects padel. The
+// length filters affect every sport that has a distance, so not padel.
 type Filters struct {
 	Sport     string // empty for all sports
 	MinLength float64
@@ -281,6 +282,7 @@ type Filters struct {
 	MinSpeed  float64
 	MaxSpeed  float64
 	RideType  string
+	Level     string // also matches events for all levels
 	DateFrom  *time.Time
 }
 
@@ -297,10 +299,10 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 		q = q.Where("sport = ?", f.Sport)
 	}
 	if f.MinLength > 0 {
-		q = q.Where("distance_km >= ?", f.MinLength)
+		q = q.Where("sport = ? OR distance_km >= ?", SportPadel, f.MinLength)
 	}
 	if f.MaxLength > 0 {
-		q = q.Where("distance_km <= ?", f.MaxLength)
+		q = q.Where("sport = ? OR distance_km <= ?", SportPadel, f.MaxLength)
 	}
 	if f.MinPace > 0 {
 		q = q.Where("sport <> ? OR all_paces = true OR pace_min_km >= ?", SportRun, f.MinPace)
@@ -319,6 +321,10 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 	}
 	if f.RideType != "" {
 		q = q.Where("sport <> ? OR ride_type = ?", SportRide, f.RideType)
+	}
+	if f.Level != "" {
+		q = q.Joins("LEFT JOIN padel_details ON padel_details.event_id = events.id").
+			Where("sport <> ? OR padel_details.level IN ?", SportPadel, []string{f.Level, PadelLevelAll})
 	}
 	return q.Order("events.start_time, events.id")
 }
@@ -343,13 +349,12 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) (Events, error) {
 }
 
 // ValidateEvent validates the fields shared by all sports plus those specific to
-// the event's sport, and trims the event's name. ride is only used for rides;
-// pass nil for runs.
-func ValidateEvent(e *Event, ride *RideDetails) error {
-	return validateEvent(e, ride, false)
+// the event's sport, and trims the event's name and the cost of a padel court.
+func ValidateEvent(e *Event, details SportDetails) error {
+	return validateEvent(e, details, false)
 }
 
-func validateEvent(e *Event, ride *RideDetails, allowPast bool) error {
+func validateEvent(e *Event, details SportDetails, allowPast bool) error {
 	name, err := cleanName("event name", e.Name)
 	if err != nil {
 		return err
@@ -371,9 +376,11 @@ func validateEvent(e *Event, ride *RideDetails, allowPast bool) error {
 	case SportRun:
 		return nil
 	case SportRide:
-		return validateRideDetails(ride)
+		return validateRideDetails(details.Ride)
+	case SportPadel:
+		return validatePadelDetails(details.Padel)
 	default:
-		return fmt.Errorf("sport must be one of run, ride")
+		return fmt.Errorf("sport must be one of %s", SportNames)
 	}
 }
 

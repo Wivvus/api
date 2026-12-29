@@ -25,6 +25,9 @@ func TestFailedLookups(t *testing.T) {
 		{"run with a database error", "/run/7", dbtest.Unreachable(), http.StatusInternalServerError, `{"error":"failed to load run"}`},
 		{"no runs", "/runs", dbtest.Empty(), http.StatusOK, `[]`},
 		{"runs with a database error", "/runs", dbtest.Unreachable(), http.StatusInternalServerError, `{"error":"failed to load runs"}`},
+		{"padel event with a database error", "/padel/7", dbtest.Unreachable(), http.StatusInternalServerError, `{"error":"failed to load padel event"}`},
+		{"padel events with a database error", "/events?sport=padel", dbtest.Unreachable(), http.StatusInternalServerError, `{"error":"failed to load padel events"}`},
+		{"rides with a database error", "/rides", dbtest.Unreachable(), http.StatusInternalServerError, `{"error":"failed to load rides"}`},
 		{"runs in an area with a database error", "/runs" + box, dbtest.Unreachable(), http.StatusInternalServerError, `{"error":"failed to load runs"}`},
 	}
 	gin.SetMode(gin.TestMode)

@@ -61,6 +61,7 @@ func ConnectDB(dsn string) {
 		&Rating{},
 		&EventOption{},
 		&RideDetails{},
+		&PadelDetails{},
 		&PinAddress{},
 		&AdminAction{},
 	} {

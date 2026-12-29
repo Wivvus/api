@@ -23,7 +23,7 @@ func FindEvent(c *gin.Context, sport string) *models.Event {
 	}
 	if err != nil {
 		log.Printf("failed to load event %s: %v", id, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load " + sport})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load " + models.EventNoun(sport)})
 		return nil
 	}
 	return event

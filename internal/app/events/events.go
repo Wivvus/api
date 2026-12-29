@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 )
 
 func ConfigureRouter(r *gin.Engine) {
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+	for _, sport := range models.Sports {
 		path := "/" + sport
 		event := middleware.EventRequired(sport)
 		r.POST(path, middleware.AuthRequired(), func(ctx *gin.Context) { create(ctx, sport) })
@@ -39,11 +40,18 @@ func ConfigureRouter(r *gin.Engine) {
 
 type eventBody struct {
 	models.Event
-	Ride           *models.RideDetails `json:"ride"` // rides only
-	Options        []string            `json:"options"`
-	StartTimeLocal string              `json:"start_time_local"`
-	CreationKey    *string             `json:"creation_key"` // only used when creating
-	MaxAttendees   maxAttendees        `json:"max_attendees"`
+	Ride *models.RideDetails `json:"ride"` // rides only
+	// PadelJSON is only read for padel, so that it can't make another sport's request invalid.
+	PadelJSON      json.RawMessage      `json:"padel"`
+	Padel          *models.PadelDetails `json:"-"` // padel only
+	Options        []string             `json:"options"`
+	StartTimeLocal string               `json:"start_time_local"`
+	CreationKey    *string              `json:"creation_key"` // only used when creating
+	MaxAttendees   maxAttendees         `json:"max_attendees"`
+}
+
+func (b *eventBody) details() models.SportDetails {
+	return models.SportDetails{Ride: b.Ride, Padel: b.Padel}
 }
 
 // maxAttendees tells a missing value from null, which removes the limit.
@@ -67,7 +75,7 @@ func bindEvent(ctx *gin.Context, sport string) *eventBody {
 	if body == nil {
 		return nil
 	}
-	if err := models.ValidateEvent(&body.Event, body.Ride); err != nil {
+	if err := models.ValidateEvent(&body.Event, body.details()); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return nil
 	}
@@ -91,12 +99,22 @@ func readEvent(ctx *gin.Context, sport string) *eventBody {
 	body.Event.Model = gorm.Model{}
 	body.Event.Sport = sport
 	body.Event.MaxAttendees = body.MaxAttendees.value
-	if sport == models.SportRide {
+	if sport != models.SportRun {
 		// Pace only applies to runs.
 		body.Event.PaceMinKm = 0
 		body.Event.AllPaces = false
-	} else {
+	}
+	if sport != models.SportRide {
 		body.Ride = nil
+	}
+	if sport == models.SportPadel {
+		body.Event.DistanceKm = 0
+		if len(body.PadelJSON) > 0 {
+			if err := json.Unmarshal(body.PadelJSON, &body.Padel); err != nil {
+				ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return nil
+			}
+		}
 	}
 	return body
 }
@@ -107,7 +125,7 @@ func rejectPast(ctx *gin.Context, event *models.Event) bool {
 	if event.StartTime.IsZero() || !event.StartTime.Before(time.Now()) {
 		return false
 	}
-	ctx.JSON(http.StatusForbidden, gin.H{"error": "this " + event.Sport + " has already taken place"})
+	ctx.JSON(http.StatusForbidden, gin.H{"error": "this " + models.EventNoun(event.Sport) + " has already taken place"})
 	return true
 }
 
@@ -126,7 +144,7 @@ func create(ctx *gin.Context, sport string) {
 	body.Event.CreationKey = body.CreationKey
 
 	er := models.EventRepo{}
-	created, err := er.Create(&body.Event, body.Ride, body.Options)
+	created, err := er.Create(&body.Event, body.details(), body.Options)
 	var repeatErr models.RepeatError
 	if errors.As(err, &repeatErr) {
 		ctx.JSON(http.StatusConflict, gin.H{"error": repeatErr.Error()})
@@ -138,7 +156,7 @@ func create(ctx *gin.Context, sport string) {
 	}
 	if err != nil {
 		log.Printf("failed to create %s for user %d: %v", sport, user.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + sport})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + models.EventNoun(sport)})
 		return
 	}
 	if created {
@@ -180,7 +198,7 @@ func update(ctx *gin.Context) {
 	}
 
 	er := models.EventRepo{}
-	respondToUpdate(ctx, &body.Event, er.Update(&body.Event, body.Ride, body.Options))
+	respondToUpdate(ctx, &body.Event, er.Update(&body.Event, body.details(), body.Options))
 }
 
 func respondToUpdate(ctx *gin.Context, event *models.Event, err error) {
@@ -190,7 +208,7 @@ func respondToUpdate(ctx *gin.Context, event *models.Event, err error) {
 	}
 	if err != nil {
 		log.Printf("failed to update %s %d: %v", event.Sport, event.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + event.Sport})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + models.EventNoun(event.Sport)})
 		return
 	}
 	ctx.JSON(http.StatusOK, event.ToAPI())
@@ -212,7 +230,7 @@ func delete(ctx *gin.Context) {
 	gpxKeys, err := er.DeleteByID(strconv.FormatUint(uint64(existing.ID), 10))
 	if err != nil {
 		log.Printf("failed to delete event %d: %v", existing.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete " + existing.Sport})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete " + models.EventNoun(existing.Sport)})
 		return
 	}
 	storage.DeleteGPX(gpxKeys...)
@@ -250,14 +268,14 @@ func attend(ctx *gin.Context) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
 	} else if errors.Is(err, models.ErrEventFull) {
-		ctx.JSON(http.StatusConflict, gin.H{"error": "this " + event.Sport + " is full"})
+		ctx.JSON(http.StatusConflict, gin.H{"error": "this " + models.EventNoun(event.Sport) + " is full"})
 		return
 	} else if errors.Is(err, models.ErrUserDeleted) {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
 	} else if err != nil {
 		log.Printf("failed to attend event %d for user %d: %v", event.ID, user.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to attend " + event.Sport})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to attend " + models.EventNoun(event.Sport)})
 		return
 	}
 	if !alreadyAttending {
@@ -275,7 +293,7 @@ func drop(ctx *gin.Context) {
 	ar := models.AttendanceRepo{}
 	if err := ar.Drop(event.ID, user.ID); err != nil {
 		log.Printf("failed to drop event %d for user %d: %v", event.ID, user.ID, err)
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to drop " + event.Sport})
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to drop " + models.EventNoun(event.Sport)})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"success": true})
@@ -285,7 +303,8 @@ func drop(ctx *gin.Context) {
 // all sports if it is empty. Filters for another sport are ignored.
 func parseFilters(ctx *gin.Context, sport string) (models.Filters, error) {
 	f := models.Filters{Sport: sport}
-	if sport != models.SportRide {
+	includes := func(s string) bool { return sport == "" || sport == s }
+	if includes(models.SportRun) {
 		if v, err := strconv.ParseFloat(ctx.Query("min_pace"), 64); err == nil {
 			f.MinPace = v
 		}
@@ -293,7 +312,7 @@ func parseFilters(ctx *gin.Context, sport string) (models.Filters, error) {
 			f.MaxPace = v
 		}
 	}
-	if sport != models.SportRun {
+	if includes(models.SportRide) {
 		if v, err := strconv.ParseFloat(ctx.Query("min_speed"), 64); err == nil {
 			f.MinSpeed = v
 		}
@@ -305,11 +324,19 @@ func parseFilters(ctx *gin.Context, sport string) (models.Filters, error) {
 			return f, errors.New("ride_type must be one of road, gravel, mtb, social, commute")
 		}
 	}
-	if v, err := strconv.ParseFloat(ctx.Query("min_length"), 64); err == nil {
-		f.MinLength = v
+	if includes(models.SportPadel) {
+		f.Level = ctx.Query("level")
+		if f.Level != "" && !models.IsPadelLevelFilter(f.Level) {
+			return f, errors.New("level must be one of beginner, intermediate, advanced")
+		}
 	}
-	if v, err := strconv.ParseFloat(ctx.Query("max_length"), 64); err == nil {
-		f.MaxLength = v
+	if sport != models.SportPadel {
+		if v, err := strconv.ParseFloat(ctx.Query("min_length"), 64); err == nil {
+			f.MinLength = v
+		}
+		if v, err := strconv.ParseFloat(ctx.Query("max_length"), 64); err == nil {
+			f.MaxLength = v
+		}
 	}
 	if v, err := time.Parse("2006-01-02", ctx.Query("date_from")); err == nil {
 		f.DateFrom = &v
@@ -319,13 +346,13 @@ func parseFilters(ctx *gin.Context, sport string) (models.Filters, error) {
 
 // listAll lists every sport, or the one given in the sport query parameter.
 func listAll(ctx *gin.Context) {
-	switch sport := ctx.Query("sport"); sport {
-	case "", "all":
+	switch sport := ctx.Query("sport"); {
+	case sport == "" || sport == "all":
 		list(ctx, "")
-	case models.SportRun, models.SportRide:
+	case slices.Contains(models.Sports, sport):
 		list(ctx, sport)
 	default:
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "sport must be one of all, run, ride"})
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "sport must be one of all, " + models.SportNames})
 	}
 }
 
@@ -353,7 +380,7 @@ func list(ctx *gin.Context, sport string) {
 	if err != nil {
 		what := "events"
 		if sport != "" {
-			what = sport + "s"
+			what = models.EventNoun(sport) + "s"
 		}
 		log.Printf("failed to list %s: %v", what, err)
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load " + what})

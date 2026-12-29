@@ -160,6 +160,15 @@ func (a *adminTest) user(name, address string) *models.User {
 	return user
 }
 
+// testDetails returns what form sends for each sport.
+func testDetails() models.SportDetails {
+	booked, payment := true, true
+	return models.SportDetails{
+		Ride:  &models.RideDetails{RideType: models.RideTypeRoad, AvgSpeedKmh: 25},
+		Padel: &models.PadelDetails{Level: models.PadelLevelAll, DurationMinutes: 90, CourtBooked: &booked, CourtPayment: &payment, CourtCost: "€6 each"},
+	}
+}
+
 // event saves an event of the given organiser, who attends it.
 func (a *adminTest) event(sport, name string, start time.Time, organiser *models.User, options ...string) *models.Event {
 	a.Helper()
@@ -167,12 +176,11 @@ func (a *adminTest) event(sport, name string, start time.Time, organiser *models
 		Sport: sport, Name: name, StartTime: start, Timezone: "Europe/London", DistanceKm: 10,
 		Location: models.Location{Lat: 51.5, Long: -0.1}, CreatorUserID: organiser.ID,
 	}
-	var ride *models.RideDetails
-	if sport == models.SportRide {
-		ride = &models.RideDetails{RideType: models.RideTypeRoad, AvgSpeedKmh: 25}
+	if sport == models.SportPadel {
+		event.DistanceKm = 0
 	}
 	er := models.EventRepo{}
-	if _, err := er.Create(event, ride, options); err != nil {
+	if _, err := er.Create(event, testDetails(), options); err != nil {
 		a.Fatal(err)
 	}
 	return event
@@ -252,9 +260,19 @@ func form(event *models.Event, start string, changes map[string]any) string {
 	if event.Sport == models.SportRide {
 		fields["ride"] = map[string]any{"ride_type": "road", "avg_speed_kmh": 25}
 	}
+	if event.Sport == models.SportPadel {
+		fields["padel"] = padelForm(nil)
+	}
 	maps.Copy(fields, changes)
 	body, _ := json.Marshal(fields)
 	return string(body)
+}
+
+// padelForm returns the padel details that the web app sends, with some changed.
+func padelForm(changes map[string]any) map[string]any {
+	padel := map[string]any{"level": "all", "duration_minutes": 90, "court_booked": true, "court_payment": true, "court_cost": "€6 each"}
+	maps.Copy(padel, changes)
+	return padel
 }
 
 var (
@@ -270,7 +288,7 @@ const (
 func TestOrdinaryRoutesRefuseAdmins(t *testing.T) {
 	a := newAdminTest(t)
 	ana := a.user("Ana", "ana@example.com")
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+	for _, sport := range models.Sports {
 		event := a.event(sport, "Loop", futureStart, ana)
 		body := form(event, futureClock, map[string]any{"name": "Changed"})
 		a.send(a.admin, http.MethodPut, path(event), body, http.StatusForbidden)
@@ -489,7 +507,7 @@ func TestChangesThatCannotBeRecordedAreNotMade(t *testing.T) {
 }
 
 func TestAdminDeletesUpcomingEvent(t *testing.T) {
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+	for _, sport := range models.Sports {
 		t.Run(sport, func(t *testing.T) {
 			a := newAdminTest(t)
 			ana, bo := a.user("Ana", "ana@example.com"), a.user("Bo", "bo@example.com")

@@ -51,7 +51,7 @@ func (a *adminTest) expectLimit(event *models.Event, attending int64, limit stri
 func (a *adminTest) expectFull(user *models.User, event *models.Event) {
 	a.Helper()
 	got := a.send(user, http.MethodPost, path(event)+"/attend", "{}", http.StatusConflict)
-	if want := fmt.Sprintf(`{"error":"this %s is full"}`, event.Sport); got != want {
+	if want := fmt.Sprintf(`{"error":"this %s is full"}`, models.EventNoun(event.Sport)); got != want {
 		a.Errorf("got %s, want %s", got, want)
 	}
 	if (&models.AttendanceRepo{}).IsAttending(event.ID, user.ID) {
@@ -59,14 +59,14 @@ func (a *adminTest) expectFull(user *models.User, event *models.Event) {
 	}
 }
 
-func bothSports(t *testing.T, test func(a *adminTest, sport string)) {
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+func everySport(t *testing.T, test func(a *adminTest, sport string)) {
+	for _, sport := range models.Sports {
 		t.Run(sport, func(t *testing.T) { test(newRatingsTest(t), sport) })
 	}
 }
 
 func TestLimitIsSavedAndReturned(t *testing.T) {
-	bothSports(t, func(a *adminTest, sport string) {
+	everySport(t, func(a *adminTest, sport string) {
 		ana := a.user("Ana", "ana@example.com")
 		draft := &models.Event{Sport: sport, Name: "Loop", Location: models.Location{Lat: 51.5, Long: -0.1}}
 		create := func(changes map[string]any) *models.Event {
@@ -82,7 +82,7 @@ func TestLimitIsSavedAndReturned(t *testing.T) {
 		a.expectLimit(create(map[string]any{"max_attendees": 2}), 1, "2")
 		event := create(map[string]any{"max_attendees": 10000})
 		a.expectLimit(event, 1, "10000")
-		for _, list := range []string{"/" + sport + "s", "/events", "/user/events", path(event) + "/attendees"} {
+		for _, list := range []string{"/events?sport=" + sport, "/events", "/user/events", path(event) + "/attendees"} {
 			if got := a.send(ana, http.MethodGet, list, "", http.StatusOK); !strings.Contains(got, `"max_attendees":10000`) {
 				a.Errorf("%s has no limit: %s", list, got)
 			}
@@ -114,7 +114,7 @@ func TestRepeatedCreateChangesTheLimit(t *testing.T) {
 }
 
 func TestFullEvent(t *testing.T) {
-	bothSports(t, func(a *adminTest, sport string) {
+	everySport(t, func(a *adminTest, sport string) {
 		ana, bo, cy := a.user("Ana", "ana@example.com"), a.user("Bo", "bo@example.com"), a.user("Cy", "cy@example.com")
 		event := a.limited(sport, 2, ana, "Short", "Long")
 		attend := path(event) + "/attend"
@@ -141,7 +141,7 @@ func TestFullEvent(t *testing.T) {
 }
 
 func TestChangingTheLimit(t *testing.T) {
-	bothSports(t, func(a *adminTest, sport string) {
+	everySport(t, func(a *adminTest, sport string) {
 		ana, bo, cy, di := a.user("Ana", "ana@example.com"), a.user("Bo", "bo@example.com"), a.user("Cy", "cy@example.com"), a.user("Di", "di@example.com")
 		event := a.event(sport, "Loop", futureStart, ana)
 		a.attend(event, bo, cy)
@@ -172,7 +172,7 @@ func TestChangingTheLimit(t *testing.T) {
 }
 
 func TestAdminChangesTheLimit(t *testing.T) {
-	bothSports(t, func(a *adminTest, sport string) {
+	everySport(t, func(a *adminTest, sport string) {
 		event := a.event(sport, "Loop", futureStart, a.user("Ana", "ana@example.com"))
 		for _, changes := range []map[string]any{{"max_attendees": 8}, {"max_attendees": 8}, {}, {"max_attendees": 5}, {"name": "Lap"}, {"name": "Lap", "max_attendees": nil}} {
 			a.send(a.admin, http.MethodPut, "/admin"+path(event), form(event, futureClock, changes), http.StatusOK)
@@ -218,7 +218,7 @@ func TestLastPlace(t *testing.T) {
 		users = append(users, a.user("Runner", fmt.Sprintf("runner%d@example.com", i)))
 	}
 	for i := range 20 {
-		event := a.limited([]string{models.SportRun, models.SportRide}[i%2], 3, a.admin)
+		event := a.limited(models.Sports[i%len(models.Sports)], 3, a.admin)
 		a.attend(event, users[0])
 		var wg sync.WaitGroup
 		var mu sync.Mutex

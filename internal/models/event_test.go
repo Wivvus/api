@@ -45,7 +45,7 @@ func TestValidateEvent(t *testing.T) {
 		if c.mutate != nil {
 			c.mutate(e)
 		}
-		if err := ValidateEvent(e, c.ride); (err != nil) != c.wantErr {
+		if err := ValidateEvent(e, SportDetails{Ride: c.ride}); (err != nil) != c.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", c.name, err, c.wantErr)
 		}
 	}
@@ -82,7 +82,7 @@ func TestValidateRideDetails(t *testing.T) {
 		{"route without host", RideDetails{RideType: "road", RouteURL: "https:///routes/123"}, true},
 	}
 	for _, c := range cases {
-		if err := ValidateEvent(validEvent(SportRide), &c.ride); (err != nil) != c.wantErr {
+		if err := ValidateEvent(validEvent(SportRide), SportDetails{Ride: &c.ride}); (err != nil) != c.wantErr {
 			t.Errorf("%s: err = %v, wantErr %v", c.name, err, c.wantErr)
 		}
 	}
@@ -92,7 +92,7 @@ func TestValidateRideDetails(t *testing.T) {
 func apiJSON(t *testing.T, e *Event, ride *RideDetails) map[string]any {
 	t.Helper()
 	d := &EventAPIDecorator{}
-	d.setSportFields(e, ride)
+	d.setSportFields(e, SportDetails{Ride: ride})
 	b, err := json.Marshal(d)
 	if err != nil {
 		t.Fatal(err)

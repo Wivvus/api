@@ -20,7 +20,7 @@ func testContext(method, target, body string) (*gin.Context, *httptest.ResponseR
 }
 
 func TestParseFilters(t *testing.T) {
-	const all = "/?min_pace=5&max_pace=6&min_speed=20&max_speed=30&ride_type=road&min_length=10&max_length=50"
+	const all = "/?min_pace=5&max_pace=6&min_speed=20&max_speed=30&ride_type=road&min_length=10&max_length=50&level=beginner"
 	cases := []struct {
 		name    string
 		target  string
@@ -30,7 +30,13 @@ func TestParseFilters(t *testing.T) {
 	}{
 		{"runs ignore ride filters", all, models.SportRun, models.Filters{Sport: "run", MinPace: 5, MaxPace: 6, MinLength: 10, MaxLength: 50}, false},
 		{"rides ignore run filters", all, models.SportRide, models.Filters{Sport: "ride", MinSpeed: 20, MaxSpeed: 30, RideType: "road", MinLength: 10, MaxLength: 50}, false},
-		{"all sports", all, "", models.Filters{MinPace: 5, MaxPace: 6, MinSpeed: 20, MaxSpeed: 30, RideType: "road", MinLength: 10, MaxLength: 50}, false},
+		{"all sports", all, "", models.Filters{MinPace: 5, MaxPace: 6, MinSpeed: 20, MaxSpeed: 30, RideType: "road", MinLength: 10, MaxLength: 50, Level: "beginner"}, false},
+		{"padel ignores run and ride filters", all, models.SportPadel, models.Filters{Sport: "padel", Level: "beginner"}, false},
+		{"unknown level", "/?level=expert", "", models.Filters{}, true},
+		{"all isn't a level to filter by", "/?level=all", models.SportPadel, models.Filters{}, true},
+		{"unknown level for runs", "/?level=expert", models.SportRun, models.Filters{Sport: "run"}, false},
+		{"unknown level for rides", "/?level=expert", models.SportRide, models.Filters{Sport: "ride"}, false},
+		{"unknown ride type for padel", "/?ride_type=unicycle", models.SportPadel, models.Filters{Sport: "padel"}, false},
 		{"unknown ride type", "/?ride_type=unicycle", models.SportRide, models.Filters{}, true},
 		{"unknown ride type for runs", "/?ride_type=unicycle", models.SportRun, models.Filters{Sport: "run"}, false},
 		{"invalid number", "/?min_speed=fast", models.SportRide, models.Filters{Sport: "ride"}, false},
@@ -94,7 +100,7 @@ func TestBindEvent(t *testing.T) {
 }
 
 func TestRejectPast(t *testing.T) {
-	for _, sport := range []string{models.SportRun, models.SportRide} {
+	for _, sport := range models.Sports {
 		ctx, w := testContext(http.MethodPut, "/", "")
 		if rejectPast(ctx, &models.Event{Sport: sport, StartTime: time.Now().Add(time.Hour)}) {
 			t.Errorf("upcoming %s was rejected", sport)
@@ -102,7 +108,7 @@ func TestRejectPast(t *testing.T) {
 		if !rejectPast(ctx, &models.Event{Sport: sport, StartTime: time.Now().Add(-time.Hour)}) || w.Code != http.StatusForbidden {
 			t.Errorf("past %s was not rejected", sport)
 		}
-		if want := "this " + sport + " has already taken place"; !strings.Contains(w.Body.String(), want) {
+		if want := "this " + models.EventNoun(sport) + " has already taken place"; !strings.Contains(w.Body.String(), want) {
 			t.Errorf("body = %s, want %q", w.Body, want)
 		}
 	}

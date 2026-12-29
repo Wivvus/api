@@ -58,9 +58,9 @@ func recordAdminAction(tx *gorm.DB, admin *User, action, kind string, id uint, n
 	}).Error
 }
 
-// eventChanges compares an event as it is stored with an edit. The ride details are only
-// used for rides.
-func eventChanges(old, edited *Event, oldRide, editedRide *RideDetails, oldOptions, editedOptions []string) AdminChanges {
+// eventChanges compares an event as it is stored with an edit. Both have the details
+// of the event's sport.
+func eventChanges(old, edited *Event, oldDetails, editedDetails SportDetails, oldOptions, editedOptions []string) AdminChanges {
 	changes := AdminChanges{}
 	add := func(field string, changed bool, oldValue, newValue any) {
 		if changed {
@@ -79,16 +79,25 @@ func eventChanges(old, edited *Event, oldRide, editedRide *RideDetails, oldOptio
 	// Empty options aren't saved.
 	editedOptions = slices.DeleteFunc(slices.Clone(editedOptions), func(text string) bool { return text == "" })
 	add("options", !slices.Equal(oldOptions, editedOptions), oldOptions, editedOptions)
-	if old.Sport == SportRide {
+	switch old.Sport {
+	case SportRide:
+		oldRide, editedRide := oldDetails.Ride, editedDetails.Ride
 		add("ride_type", oldRide.RideType != editedRide.RideType, oldRide.RideType, editedRide.RideType)
 		add("avg_speed_kmh", oldRide.AvgSpeedKmh != editedRide.AvgSpeedKmh, oldRide.AvgSpeedKmh, editedRide.AvgSpeedKmh)
 		add("all_speeds", oldRide.AllSpeeds != editedRide.AllSpeeds, oldRide.AllSpeeds, editedRide.AllSpeeds)
 		add("elevation_gain_m", oldRide.ElevationGainM != editedRide.ElevationGainM, oldRide.ElevationGainM, editedRide.ElevationGainM)
 		add("route_url", oldRide.RouteURL != editedRide.RouteURL, oldRide.RouteURL, editedRide.RouteURL)
+	case SportPadel:
+		oldPadel, editedPadel := oldDetails.Padel, editedDetails.Padel
+		add("level", oldPadel.Level != editedPadel.Level, oldPadel.Level, editedPadel.Level)
+		add("duration_minutes", oldPadel.DurationMinutes != editedPadel.DurationMinutes, oldPadel.DurationMinutes, editedPadel.DurationMinutes)
+		add("court_booked", !equalOrNil(oldPadel.CourtBooked, editedPadel.CourtBooked), oldPadel.CourtBooked, editedPadel.CourtBooked)
+		add("court_payment", !equalOrNil(oldPadel.CourtPayment, editedPadel.CourtPayment), oldPadel.CourtPayment, editedPadel.CourtPayment)
+		add("court_cost", oldPadel.CourtCost != editedPadel.CourtCost, oldPadel.CourtCost, editedPadel.CourtCost)
 	}
 	return changes
 }
 
-func equalOrNil(a, b *int) bool {
+func equalOrNil[T comparable](a, b *T) bool {
 	return a == b || (a != nil && b != nil && *a == *b)
 }

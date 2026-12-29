@@ -10,8 +10,9 @@ import (
 
 func TestEventPage(t *testing.T) {
 	for sport, want := range map[string]string{
-		models.SportRun:  "https://example.com/run/7",
-		models.SportRide: "https://example.com/ride/7",
+		models.SportRun:   "https://example.com/run/7",
+		models.SportRide:  "https://example.com/ride/7",
+		models.SportPadel: "https://example.com/padel/7",
 	} {
 		if got := eventPage("https://example.com", &models.Event{Model: gorm.Model{ID: 7}, Sport: sport}); got != want {
 			t.Errorf("got %q, want %q", got, want)
