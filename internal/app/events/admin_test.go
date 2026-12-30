@@ -162,10 +162,11 @@ func (a *adminTest) user(name, address string) *models.User {
 
 // testDetails returns what form sends for each sport.
 func testDetails() models.SportDetails {
-	booked, payment := true, true
+	allLevels, booked, levelMin, levelMax, price := false, true, 3.4, 3.9, 6.5
 	return models.SportDetails{
-		Ride:  &models.RideDetails{RideType: models.RideTypeRoad, AvgSpeedKmh: 25},
-		Padel: &models.PadelDetails{Level: models.PadelLevelAll, DurationMinutes: 90, CourtBooked: &booked, CourtPayment: &payment, CourtCost: "€6 each"},
+		Ride: &models.RideDetails{RideType: models.RideTypeRoad, AvgSpeedKmh: 25},
+		Padel: &models.PadelDetails{AllLevels: &allLevels, LevelMin: &levelMin, LevelMax: &levelMax, DurationMinutes: 90,
+			CourtBooked: &booked, CourtVenue: "Club Norte", CourtName: "3", PricePerPlayer: &price, Currency: "EUR"},
 	}
 }
 
@@ -270,7 +271,8 @@ func form(event *models.Event, start string, changes map[string]any) string {
 
 // padelForm returns the padel details that the web app sends, with some changed.
 func padelForm(changes map[string]any) map[string]any {
-	padel := map[string]any{"level": "all", "duration_minutes": 90, "court_booked": true, "court_payment": true, "court_cost": "€6 each"}
+	padel := map[string]any{"all_levels": false, "level_min": 3.4, "level_max": 3.9, "duration_minutes": 90.0,
+		"court_booked": true, "court_venue": "Club Norte", "court_name": "3", "price_per_player": 6.5, "currency": "EUR"}
 	maps.Copy(padel, changes)
 	return padel
 }

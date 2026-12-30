@@ -32,14 +32,23 @@ func TestPadelEvent(t *testing.T) {
 		// Distance, pace and ride details don't apply.
 		body = `{"name":"Doubles","start_time_local":"2099-07-01T09:30","location":{"lat":51.5,"long":-0.1},"distance_km":10,"pace_min_km":5,` +
 			`"all_paces":true,"ride":{"ride_type":"unicycle"},"options":["Early","Late"],"max_attendees":8,` +
-			`"padel":{"level":"beginner","duration_minutes":90,"court_booked":true,"court_payment":true,"court_cost":" €6 each "}}`
+			`"padel":{"all_levels":false,"level_min":3.4,"level_max":4.0,"duration_minutes":90,"court_booked":true,"court_venue":" Club Norte ","court_name":"Centre court","price_per_player":6.50,"currency":"EUR"}}`
 		saved = `{"id":1,"sport":"padel","name":"Doubles","description":"","start_time":"2099-07-01T09:30:00+01:00","timezone":"Europe/London","distance_km":0,` +
-			`"padel":{"level":"beginner","duration_minutes":90,"court_booked":true,"court_payment":true,"court_cost":"€6 each"},` +
+			`"padel":{"all_levels":false,"level_min":3.4,"level_max":4,"duration_minutes":90,"court_booked":true,"court_venue":"Club Norte","court_name":"Centre court","price_per_player":6.5,"currency":"EUR"},` +
 			`"location":{"lat":51.5,"long":-0.1},"address":null,"creator_id":2,"creator_name":"Ana","creator_avatar_url":"",` +
 			`"attendee_count":1,"max_attendees":8,"creator_rating":null,"options":[{"id":1,"text":"Early"},{"id":2,"text":"Late"}]}`
 	)
 	if got, want := a.send(ana, http.MethodPost, "/padel", body, http.StatusOK), `{"event":`+saved+`,"message":"event received succesfully","success":true}`; got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	var event models.Event
+	a.db.First(&event, 1)
+	// The column must hold the highest price, and cents exactly.
+	for _, price := range []string{"1000", "6.55"} {
+		a.send(ana, http.MethodPut, "/padel/1", strings.Replace(body, "6.50", price, 1), http.StatusOK)
+		if got := fmt.Sprint(a.padelDetails(&event)["price_per_player"]); got != price {
+			t.Errorf("a price of %s was saved as %s", price, got)
+		}
 	}
 	if got := a.send(ana, http.MethodPut, "/padel/1", body, http.StatusOK); got != saved {
 		t.Errorf("edited: got\n%s\nwant\n%s", got, saved)
@@ -49,7 +58,6 @@ func TestPadelEvent(t *testing.T) {
 			t.Errorf("%s: got\n%s\nwant\n%s", address, got, want)
 		}
 	}
-	var event models.Event
 	if a.db.First(&event, 1); event.PaceMinKm != 0 || event.AllPaces || event.DistanceKm != 0 {
 		t.Errorf("saved %+v", event)
 	}
@@ -124,17 +132,22 @@ func TestInvalidPadelDetails(t *testing.T) {
 	}{
 		{map[string]any{"padel": nil}, "padel details are required"},
 		{map[string]any{"padel": "all"}, "padel details are required"},
-		{changed("level", "expert"), "level must be one of beginner, intermediate, advanced, all"},
+		{without("all_levels"), "say whether all levels are welcome"},
+		{changed("level_min", "3.4"), "the lowest and highest level must be numbers from 1.0 to 7.0, with at most one decimal"},
+		{changed("level_max", 7.1), "the lowest and highest level must be numbers from 1.0 to 7.0, with at most one decimal"},
+		{changed("level_min", 4), "the lowest level can't be above the highest level"},
 		{changed("duration_minutes", 90.5), "length must be a whole number of minutes between 30 and 480"},
 		{without("court_booked"), "say whether a court is booked"},
 		{changed("court_booked", nil), "say whether a court is booked"},
-		{without("court_payment"), "say whether there is anything to pay towards the court"},
-		{changed("court_payment", nil), "say whether there is anything to pay towards the court"},
-		{changed("court_cost", strings.Repeat("é", 101)), "court cost must be 100 characters or fewer"},
+		{without("court_venue"), "court venue is required"},
+		{changed("court_name", strings.Repeat("é", 51)), "court name must be 50 characters or fewer"},
+		{without("price_per_player"), "say what the price per player is, or that there is nothing to pay"},
+		{changed("price_per_player", 0), "price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty if there is nothing to pay"},
+		{without("currency"), "currency must be one of EUR, GBP, USD, CHF, SEK, NOK, DKK, PLN, MAD"},
 	} {
 		check(form(event, futureClock, tt.changes), tt.want)
 	}
-	if got := a.padelDetails(event); !reflect.DeepEqual(got, map[string]any{"level": "all", "duration_minutes": 90.0, "court_booked": true, "court_payment": true, "court_cost": "€6 each"}) {
+	if got := a.padelDetails(event); !reflect.DeepEqual(got, padelForm(nil)) {
 		t.Errorf("the details changed: %v", got)
 	}
 	if got := a.send(ana, http.MethodGet, "/events", "", http.StatusOK); strings.Count(got, `"sport"`) != 1 {
@@ -151,17 +164,19 @@ func TestAdminEditsPadel(t *testing.T) {
 		a.send(a.admin, http.MethodPut, "/admin"+path(event), form(event, pastClock, map[string]any{"distance_km": 12, "pace_min_km": 5, "all_paces": true, "padel": padelForm(padel)}), http.StatusOK)
 	}
 	edit(nil)
-	edit(map[string]any{"court_cost": " €6 each "})
+	edit(map[string]any{"court_venue": " Club Norte "})
 	a.expectActions()
-	edit(map[string]any{"level": "advanced"})
-	edit(map[string]any{"level": "advanced", "duration_minutes": 60, "court_booked": false, "court_payment": false})
+	edit(map[string]any{"level_max": 4.5, "price_per_player": 7.25})
+	edit(map[string]any{"all_levels": true, "duration_minutes": 60, "court_booked": false, "price_per_player": nil})
 	prefix := fmt.Sprintf("edit padel %d Doubles: ", event.ID)
 	want := []string{
-		prefix + `{"level":{"new":"advanced","old":"all"}}`,
-		prefix + `{"court_booked":{"new":false,"old":true},"court_cost":{"new":"","old":"€6 each"},"court_payment":{"new":false,"old":true},"duration_minutes":{"new":60,"old":90}}`,
+		prefix + `{"level_max":{"new":4.5,"old":3.9},"price_per_player":{"new":7.25,"old":6.5}}`,
+		prefix + `{"all_levels":{"new":true,"old":false},"court_booked":{"new":false,"old":true},"court_name":{"new":"","old":"3"},"court_venue":{"new":"","old":"Club Norte"},` +
+			`"currency":{"new":"","old":"EUR"},"duration_minutes":{"new":60,"old":90},"level_max":{"new":null,"old":4.5},"level_min":{"new":null,"old":3.4},"price_per_player":{"new":null,"old":7.25}}`,
 	}
 	a.expectActions(want...)
-	saved := map[string]any{"level": "advanced", "duration_minutes": 60.0, "court_booked": false, "court_payment": false, "court_cost": ""}
+	saved := map[string]any{"all_levels": true, "level_min": nil, "level_max": nil, "duration_minutes": 60.0,
+		"court_booked": false, "court_venue": "", "court_name": "", "price_per_player": nil, "currency": ""}
 	if got := a.padelDetails(event); !reflect.DeepEqual(got, saved) {
 		t.Errorf("got %v, want %v", got, saved)
 	}
@@ -213,9 +228,13 @@ func TestListFiltersWithPadel(t *testing.T) {
 	add(models.SportRide, "long fast ride", func(e *models.Event, d models.SportDetails) {
 		e.DistanceKm, d.Ride.AvgSpeedKmh, d.Ride.RideType = 90, 35, models.RideTypeGravel
 	})
-	add(models.SportPadel, "padel for all", nil)
-	for _, level := range []string{"beginner", "intermediate", "advanced"} {
-		add(models.SportPadel, level+" padel", func(_ *models.Event, d models.SportDetails) { d.Padel.Level = level })
+	add(models.SportPadel, "padel for all", func(_ *models.Event, d models.SportDetails) {
+		*d.Padel.AllLevels, d.Padel.LevelMin, d.Padel.LevelMax = true, nil, nil
+	})
+	for _, levels := range [][2]float64{{1, 3.4}, {3.4, 3.9}, {4, 7}} {
+		add(models.SportPadel, fmt.Sprintf("padel %.1f-%.1f", levels[0], levels[1]), func(_ *models.Event, d models.SportDetails) {
+			*d.Padel.LevelMin, *d.Padel.LevelMax = levels[0], levels[1]
+		})
 	}
 	// Someone's deleted event, and one far away.
 	add(models.SportPadel, "deleted", nil)
@@ -223,7 +242,7 @@ func TestListFiltersWithPadel(t *testing.T) {
 	add(models.SportPadel, "far padel", func(e *models.Event, _ models.SportDetails) { e.Location.Lat = 40 })
 
 	runs, rides := []string{"run", "long slow run"}, []string{"ride", "long fast ride"}
-	padel := []string{"padel for all", "beginner padel", "intermediate padel", "advanced padel"}
+	padel := []string{"padel for all", "padel 1.0-3.4", "padel 3.4-3.9", "padel 4.0-7.0"}
 	join := func(lists ...[]string) []string { return slices.Concat(lists...) }
 	const box = "&lat_min=51&lat_max=52&lng_min=-1&lng_max=1"
 	for target, want := range map[string][]string{
@@ -231,23 +250,28 @@ func TestListFiltersWithPadel(t *testing.T) {
 		"/events?sport=all":            join(runs, rides, padel),
 		"/events?sport=padel":          padel,
 		"/events?sport=run":            runs,
-		"/events?level=beginner":       join(runs, rides, padel[:2]),
-		"/events?level=intermediate":   join(runs, rides, padel[:1], padel[2:3]),
-		"/events?level=advanced":       join(runs, rides, padel[:1], padel[3:]),
+		"/events?level=":               join(runs, rides, padel),
+		"/events?level=1":              join(runs, rides, padel[:2]),
+		"/events?level=3.3":            join(runs, rides, padel[:2]),
+		"/events?level=3.4":            join(runs, rides, padel[:3]),
+		"/events?level=3.5":            join(runs, rides, padel[:1], padel[2:3]),
+		"/events?level=3.9":            join(runs, rides, padel[:1], padel[2:3]),
+		"/events?level=4.0":            join(runs, rides, padel[:1], padel[3:]),
+		"/events?level=7.0":            join(runs, rides, padel[:1], padel[3:]),
 		"/events?min_length=20":        join(runs[1:], rides[1:], padel),
 		"/events?max_length=20":        join(runs[:1], rides[:1], padel),
 		"/events?max_pace=6":           join(runs[:1], rides, padel),
 		"/events?min_speed=30":         join(runs, rides[1:], padel),
 		"/events?ride_type=road":       join(runs, rides[:1], padel),
 		"/events?date_from=2099-07-02": {},
-		"/events?level=advanced&max_length=20&max_pace=6&max_speed=30&ride_type=road&min_length=5&min_pace=4&min_speed=20&date_from=2099-01-01": {
-			"run", "ride", "padel for all", "advanced padel",
+		"/events?level=6.5&max_length=20&max_pace=6&max_speed=30&ride_type=road&min_length=5&min_pace=4&min_speed=20&date_from=2099-01-01": {
+			"run", "ride", "padel for all", "padel 4.0-7.0",
 		},
-		"/events?sport=padel&level=beginner&min_length=20&max_length=30&min_pace=9&max_pace=9&min_speed=50&max_speed=50&ride_type=unicycle": padel[:2],
-		"/events?sport=run&level=expert":        runs,
-		"/events?sport=ride&level=expert":       rides,
-		"/runs?level=advanced":                  runs,
-		"/rides?level=advanced":                 rides,
+		"/events?sport=padel&level=1.0&min_length=20&max_length=30&min_pace=9&max_pace=9&min_speed=50&max_speed=50&ride_type=unicycle": padel[:2],
+		"/events?sport=run&level=9":             runs,
+		"/events?sport=ride&level=9":            rides,
+		"/runs?level=6.5":                       runs,
+		"/rides?level=6.5":                      rides,
 		"/rides?max_length=20&level=expert":     rides[:1],
 		"/runs?min_length=20&ride_type=unicyle": runs[1:],
 	} {
@@ -263,13 +287,13 @@ func TestListFiltersWithPadel(t *testing.T) {
 			t.Errorf("%s:\n got %q\nwant %q", target, got, want)
 		}
 	}
-	if got := a.send(a.admin, http.MethodGet, "/events?sport=padel", "", http.StatusOK); strings.Count(got, `"court_payment":true`) != 5 {
+	if got := a.send(a.admin, http.MethodGet, "/events?sport=padel", "", http.StatusOK); strings.Count(got, `"currency":"EUR"`) != 5 {
 		t.Errorf("without an area: %s", got)
 	}
-	for _, level := range []string{"all", "expert", "Beginner", "beginner'--"} {
+	for _, level := range []string{"all", "0.9", "7.1", "10", "3.45", "3,5", "3-4", "-3.5", "0", "NaN", "Inf", "1e999", "3.5'--"} {
 		for _, sport := range []string{"", "&sport=padel"} {
 			got := a.send(a.admin, http.MethodGet, "/events?level="+url.QueryEscape(level)+sport, "", http.StatusBadRequest)
-			if got != `{"error":"level must be one of beginner, intermediate, advanced"}` {
+			if got != `{"error":"level must be a number from 1.0 to 7.0, with at most one decimal"}` {
 				t.Errorf("level %s: %s", level, got)
 			}
 		}

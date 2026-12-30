@@ -21,13 +21,13 @@ var (
 )
 
 // cleanName trims name and checks its length and characters. label describes the name in errors.
-func cleanName(label, name string) (string, error) {
+func cleanName(label, name string, maxLength int) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("%s is required", label)
 	}
-	if utf8.RuneCountInString(name) > maxNameLength {
-		return "", fmt.Errorf("%s must be %d characters or fewer", label, maxNameLength)
+	if utf8.RuneCountInString(name) > maxLength {
+		return "", fmt.Errorf("%s must be %d characters or fewer", label, maxLength)
 	}
 	if nameControlChars.MatchString(name) {
 		return "", fmt.Errorf("%s can't contain line breaks or control characters", label)
@@ -38,7 +38,7 @@ func cleanName(label, name string) (string, error) {
 // ValidateUserName checks a name someone has entered for themselves, and returns it trimmed.
 // Don't use it on names from Google or existing accounts, which must never stop someone logging in.
 func ValidateUserName(name string) (string, error) {
-	name, err := cleanName("name", name)
+	name, err := cleanName("name", name, maxNameLength)
 	if err != nil {
 		return "", err
 	}

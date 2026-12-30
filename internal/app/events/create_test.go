@@ -36,7 +36,7 @@ func send(handler gin.HandlerFunc, id, fields string) *httptest.ResponseRecorder
 	w := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(w)
 	body := `{"name":"Hill reps","start_time_local":"2099-06-01T09:00","location":{"lat":51.5,"long":-0.1},"ride":{"ride_type":"road"},` +
-		`"padel":{"level":"all","duration_minutes":90,"court_booked":true,"court_payment":false}` + fields + `}`
+		`"padel":{"all_levels":true,"duration_minutes":90,"court_booked":false,"price_per_player":null}` + fields + `}`
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/run", strings.NewReader(body))
 	ctx.Params = gin.Params{{Key: "id", Value: id}}
 	ctx.Set("user", &models.User{Model: gorm.Model{ID: 1}})

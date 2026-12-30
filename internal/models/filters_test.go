@@ -44,10 +44,10 @@ func TestApplyFilters(t *testing.T) {
 			"AND (sport = 'padel' OR distance_km >= 5)",
 			"AND (sport = 'padel' OR distance_km <= 10)",
 		}, []string{join, padelJoin}},
-		{"level leaves other sports alone", Filters{Level: PadelLevelBeginner}, []string{
-			padelJoin, "AND (sport <> 'padel' OR padel_details.level IN ('beginner','all'))",
+		{"level leaves other sports alone", Filters{Level: 3.5}, []string{
+			padelJoin, "AND (sport <> 'padel' OR all_levels = true OR 3.5 BETWEEN level_min AND level_max)",
 		}, []string{join}},
-		{"level with ride type", Filters{Level: PadelLevelBeginner, RideType: RideTypeRoad}, []string{join, padelJoin}, nil},
+		{"level with ride type", Filters{Level: 3.5, RideType: RideTypeRoad}, []string{join, padelJoin}, nil},
 		{"ride type", Filters{Sport: SportRide, RideType: RideTypeGravel}, []string{
 			join, "sport = 'ride'", "AND (sport <> 'ride' OR ride_type = 'gravel')",
 		}, nil},

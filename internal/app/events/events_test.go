@@ -20,7 +20,7 @@ func testContext(method, target, body string) (*gin.Context, *httptest.ResponseR
 }
 
 func TestParseFilters(t *testing.T) {
-	const all = "/?min_pace=5&max_pace=6&min_speed=20&max_speed=30&ride_type=road&min_length=10&max_length=50&level=beginner"
+	const all = "/?min_pace=5&max_pace=6&min_speed=20&max_speed=30&ride_type=road&min_length=10&max_length=50&level=3.5"
 	cases := []struct {
 		name    string
 		target  string
@@ -30,12 +30,12 @@ func TestParseFilters(t *testing.T) {
 	}{
 		{"runs ignore ride filters", all, models.SportRun, models.Filters{Sport: "run", MinPace: 5, MaxPace: 6, MinLength: 10, MaxLength: 50}, false},
 		{"rides ignore run filters", all, models.SportRide, models.Filters{Sport: "ride", MinSpeed: 20, MaxSpeed: 30, RideType: "road", MinLength: 10, MaxLength: 50}, false},
-		{"all sports", all, "", models.Filters{MinPace: 5, MaxPace: 6, MinSpeed: 20, MaxSpeed: 30, RideType: "road", MinLength: 10, MaxLength: 50, Level: "beginner"}, false},
-		{"padel ignores run and ride filters", all, models.SportPadel, models.Filters{Sport: "padel", Level: "beginner"}, false},
-		{"unknown level", "/?level=expert", "", models.Filters{}, true},
-		{"all isn't a level to filter by", "/?level=all", models.SportPadel, models.Filters{}, true},
-		{"unknown level for runs", "/?level=expert", models.SportRun, models.Filters{Sport: "run"}, false},
-		{"unknown level for rides", "/?level=expert", models.SportRide, models.Filters{Sport: "ride"}, false},
+		{"all sports", all, "", models.Filters{MinPace: 5, MaxPace: 6, MinSpeed: 20, MaxSpeed: 30, RideType: "road", MinLength: 10, MaxLength: 50, Level: 3.5}, false},
+		{"padel ignores run and ride filters", all, models.SportPadel, models.Filters{Sport: "padel", Level: 3.5}, false},
+		{"unknown level", "/?level=9", "", models.Filters{}, true},
+		{"level that isn't a number", "/?level=all", models.SportPadel, models.Filters{}, true},
+		{"unknown level for runs", "/?level=9", models.SportRun, models.Filters{Sport: "run"}, false},
+		{"unknown level for rides", "/?level=9", models.SportRide, models.Filters{Sport: "ride"}, false},
 		{"unknown ride type for padel", "/?ride_type=unicycle", models.SportPadel, models.Filters{Sport: "padel"}, false},
 		{"unknown ride type", "/?ride_type=unicycle", models.SportRide, models.Filters{}, true},
 		{"unknown ride type for runs", "/?ride_type=unicycle", models.SportRun, models.Filters{Sport: "run"}, false},

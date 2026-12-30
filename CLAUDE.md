@@ -85,8 +85,13 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 **Sports:** `run`, `ride` and `padel` (`models.Sports`), decided by the route.
 - What only one sport has is in its own table and in an object with the name of the sport, in requests and responses: `ride` (`ride_details`) and `padel` (`padel_details`). `models.SportDetails` carries both. "Not a ride" doesn't mean a run: name the sport that something is for
-- `padel` has `level` (`beginner`, `intermediate`, `advanced`, `all`), `duration_minutes` (30 to 480), `court_booked`, `court_payment` (whether there is anything to pay towards the court) and `court_cost` (optional text, emptied if there is nothing to pay). A request that leaves out `court_booked` or `court_payment` is refused, never taken as no. Padel has no distance, pace or GPX route
-- `GET /events` lists all sports, or the one in `sport`. `/runs` and `/rides` do the same for theirs. A filter only affects the sports that it applies to, and is ignored for the others: `min_pace` and `max_pace` runs, `min_speed`, `max_speed` and `ride_type` rides, `min_length` and `max_length` both of those, and `level` padel, where events for all levels always match
+- `padel` has these fields. A request that leaves out `all_levels`, `court_booked` or `price_per_player` is refused, never taken as no or as nothing to pay. Values that don't apply are ignored and emptied, whatever they are. Padel has no distance, pace or GPX route
+  - `all_levels`, or else `level_min` and `level_max`, from 1.0 to 7.0 with at most one decimal
+  - `duration_minutes`, from 30 to 480
+  - `court_booked`, and if so `court_venue` (where, required) and `court_name` (which court, optional)
+  - `price_per_player`, null if there is nothing to pay, or else above 0 and up to 1,000 with at most two decimals, and its `currency` (`padelCurrencies`). A price of 0 is refused
+  - Levels and prices are numeric columns, so that they are exact. More decimals are refused, not rounded
+- `GET /events` lists all sports, or the one in `sport`. `/runs` and `/rides` do the same for theirs. A filter only affects the sports that it applies to, and is ignored for the others: `min_pace` and `max_pace` runs, `min_speed`, `max_speed` and `ride_type` rides, `min_length` and `max_length` both of those, and `level` padel. The level is one number, which matches the events whose range includes it and those for all levels
 - Error texts name an event with `models.EventNoun`
 
 **Managing events as an admin** (`app/events/admin.go`, `models/admin_event.go`):

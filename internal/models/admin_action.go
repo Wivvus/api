@@ -89,11 +89,15 @@ func eventChanges(old, edited *Event, oldDetails, editedDetails SportDetails, ol
 		add("route_url", oldRide.RouteURL != editedRide.RouteURL, oldRide.RouteURL, editedRide.RouteURL)
 	case SportPadel:
 		oldPadel, editedPadel := oldDetails.Padel, editedDetails.Padel
-		add("level", oldPadel.Level != editedPadel.Level, oldPadel.Level, editedPadel.Level)
+		add("all_levels", !equalOrNil(oldPadel.AllLevels, editedPadel.AllLevels), oldPadel.AllLevels, editedPadel.AllLevels)
+		add("level_min", !equalOrNil(oldPadel.LevelMin, editedPadel.LevelMin), oldPadel.LevelMin, editedPadel.LevelMin)
+		add("level_max", !equalOrNil(oldPadel.LevelMax, editedPadel.LevelMax), oldPadel.LevelMax, editedPadel.LevelMax)
 		add("duration_minutes", oldPadel.DurationMinutes != editedPadel.DurationMinutes, oldPadel.DurationMinutes, editedPadel.DurationMinutes)
 		add("court_booked", !equalOrNil(oldPadel.CourtBooked, editedPadel.CourtBooked), oldPadel.CourtBooked, editedPadel.CourtBooked)
-		add("court_payment", !equalOrNil(oldPadel.CourtPayment, editedPadel.CourtPayment), oldPadel.CourtPayment, editedPadel.CourtPayment)
-		add("court_cost", oldPadel.CourtCost != editedPadel.CourtCost, oldPadel.CourtCost, editedPadel.CourtCost)
+		add("court_venue", oldPadel.CourtVenue != editedPadel.CourtVenue, oldPadel.CourtVenue, editedPadel.CourtVenue)
+		add("court_name", oldPadel.CourtName != editedPadel.CourtName, oldPadel.CourtName, editedPadel.CourtName)
+		add("price_per_player", !equalOrNil(oldPadel.PricePerPlayer, editedPadel.PricePerPlayer), oldPadel.PricePerPlayer, editedPadel.PricePerPlayer)
+		add("currency", oldPadel.Currency != editedPadel.Currency, oldPadel.Currency, editedPadel.Currency)
 	}
 	return changes
 }

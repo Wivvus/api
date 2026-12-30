@@ -282,7 +282,7 @@ type Filters struct {
 	MinSpeed  float64
 	MaxSpeed  float64
 	RideType  string
-	Level     string // also matches events for all levels
+	Level     float64 // 0 for no filter; also matches events for all levels
 	DateFrom  *time.Time
 }
 
@@ -322,9 +322,9 @@ func applyFilters(q *gorm.DB, f Filters) *gorm.DB {
 	if f.RideType != "" {
 		q = q.Where("sport <> ? OR ride_type = ?", SportRide, f.RideType)
 	}
-	if f.Level != "" {
+	if f.Level != 0 {
 		q = q.Joins("LEFT JOIN padel_details ON padel_details.event_id = events.id").
-			Where("sport <> ? OR padel_details.level IN ?", SportPadel, []string{f.Level, PadelLevelAll})
+			Where("sport <> ? OR all_levels = true OR ? BETWEEN level_min AND level_max", SportPadel, f.Level)
 	}
 	return q.Order("events.start_time, events.id")
 }
@@ -349,13 +349,13 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) (Events, error) {
 }
 
 // ValidateEvent validates the fields shared by all sports plus those specific to
-// the event's sport, and trims the event's name and the cost of a padel court.
+// the event's sport, trims the event's name, and tidies the details of a padel event.
 func ValidateEvent(e *Event, details SportDetails) error {
 	return validateEvent(e, details, false)
 }
 
 func validateEvent(e *Event, details SportDetails, allowPast bool) error {
-	name, err := cleanName("event name", e.Name)
+	name, err := cleanName("event name", e.Name, maxNameLength)
 	if err != nil {
 		return err
 	}

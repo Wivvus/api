@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
+	"slices"
 	"strings"
 
 	"gorm.io/gorm"
@@ -12,76 +14,117 @@ import (
 )
 
 const (
-	PadelLevelBeginner     = "beginner"
-	PadelLevelIntermediate = "intermediate"
-	PadelLevelAdvanced     = "advanced"
-	PadelLevelAll          = "all"
-)
-
-const (
 	minPadelMinutes = 30
 	maxPadelMinutes = 480
+
+	minPadelLevel = 1
+	maxPadelLevel = 7
+
+	maxPricePerPlayer  = 1000
+	maxCourtNameLength = 50
 )
+
+var padelCurrencies = []string{"EUR", "GBP", "USD", "CHF", "SEK", "NOK", "DKK", "PLN", "MAD"}
 
 // These are safe to send to the client.
 var (
-	errPadelRequired     = errors.New("padel details are required")
-	errPadelLevel        = errors.New("level must be one of beginner, intermediate, advanced, all")
-	errPadelDuration     = fmt.Errorf("length must be a whole number of minutes between %d and %d", minPadelMinutes, maxPadelMinutes)
-	errPadelCourtBooked  = errors.New("say whether a court is booked")
-	errPadelCourtPayment = errors.New("say whether there is anything to pay towards the court")
-	errPadelCourtCost    = errors.New("court cost must be text")
+	errPadelRequired    = errors.New("padel details are required")
+	errPadelAllLevels   = errors.New("say whether all levels are welcome")
+	errPadelLevels      = errors.New("the lowest and highest level must be numbers from 1.0 to 7.0, with at most one decimal")
+	errPadelLevelOrder  = errors.New("the lowest level can't be above the highest level")
+	errPadelDuration    = fmt.Errorf("length must be a whole number of minutes between %d and %d", minPadelMinutes, maxPadelMinutes)
+	errPadelCourtBooked = errors.New("say whether a court is booked")
+	errPadelCourtVenue  = errors.New("court venue must be text")
+	errPadelCourtName   = errors.New("court name must be text")
+	errPadelNoPrice     = errors.New("say what the price per player is, or that there is nothing to pay")
+	errPadelPrice       = errors.New("price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty if there is nothing to pay")
+	errPadelCurrency    = fmt.Errorf("currency must be one of %s", strings.Join(padelCurrencies, ", "))
 )
 
 // PadelDetails holds the padel-specific data for an event whose sport is "padel".
 type PadelDetails struct {
-	EventID         uint   `json:"-" gorm:"primaryKey;autoIncrement:false"`
-	Level           string `json:"level" gorm:"not null"`
-	DurationMinutes int    `json:"duration_minutes" gorm:"not null"`
-	// These are nil if a request doesn't answer them, which isn't the same as no.
-	CourtBooked  *bool  `json:"court_booked" gorm:"not null"`
-	CourtPayment *bool  `json:"court_payment" gorm:"not null"` // whether there is anything to pay towards the court
-	CourtCost    string `json:"court_cost" gorm:"not null"`    // how much, in the organiser's words
+	EventID uint `gorm:"primaryKey;autoIncrement:false"`
+	// AllLevels and CourtBooked are nil if a request doesn't answer them, which isn't the same as no.
+	AllLevels       *bool    `gorm:"not null"`
+	LevelMin        *float64 `gorm:"type:numeric(2,1)"` // nil if all levels are welcome, like LevelMax
+	LevelMax        *float64 `gorm:"type:numeric(2,1)"`
+	DurationMinutes int      `gorm:"not null"`
+	CourtBooked     *bool    `gorm:"not null"`
+	CourtVenue      string   `gorm:"not null"`          // where, such as a club; empty if no court is booked
+	CourtName       string   `gorm:"not null"`          // which court, if that is known
+	PricePerPlayer  *float64 `gorm:"type:numeric(6,2)"` // nil if there is nothing to pay
+	Currency        string   `gorm:"not null"`          // empty if there is nothing to pay
 }
 
-// UnmarshalJSON explains values of the wrong type in words that people understand.
+// UnmarshalJSON explains values of the wrong type in words that people understand. It
+// ignores the values that don't apply, such as a level when all levels are welcome.
 func (p *PadelDetails) UnmarshalJSON(data []byte) error {
-	type plain PadelDetails
-	err := json.Unmarshal(data, (*plain)(p))
-	var typeErr *json.UnmarshalTypeError
-	if !errors.As(err, &typeErr) {
-		return err
+	var sent struct {
+		AllLevels       json.RawMessage `json:"all_levels"`
+		LevelMin        json.RawMessage `json:"level_min"`
+		LevelMax        json.RawMessage `json:"level_max"`
+		DurationMinutes json.RawMessage `json:"duration_minutes"`
+		CourtBooked     json.RawMessage `json:"court_booked"`
+		CourtVenue      json.RawMessage `json:"court_venue"`
+		CourtName       json.RawMessage `json:"court_name"`
+		PricePerPlayer  json.RawMessage `json:"price_per_player"`
+		Currency        json.RawMessage `json:"currency"`
 	}
-	switch typeErr.Field {
-	case "level":
-		return errPadelLevel
-	case "duration_minutes":
-		return errPadelDuration
-	case "court_booked":
-		return errPadelCourtBooked
-	case "court_payment":
-		return errPadelCourtPayment
-	case "court_cost":
-		return errPadelCourtCost
+	if json.Unmarshal(data, &sent) != nil {
+		return errPadelRequired
 	}
-	return errPadelRequired
+	*p = PadelDetails{}
+	var err error
+	read := func(value json.RawMessage, field any, refusal error) {
+		if err == nil && value != nil && json.Unmarshal(value, field) != nil {
+			err = refusal
+		}
+	}
+	read(sent.AllLevels, &p.AllLevels, errPadelAllLevels)
+	if p.AllLevels != nil && !*p.AllLevels {
+		read(sent.LevelMin, &p.LevelMin, errPadelLevels)
+		read(sent.LevelMax, &p.LevelMax, errPadelLevels)
+	}
+	read(sent.DurationMinutes, &p.DurationMinutes, errPadelDuration)
+	read(sent.CourtBooked, &p.CourtBooked, errPadelCourtBooked)
+	if p.CourtBooked != nil && *p.CourtBooked {
+		read(sent.CourtVenue, &p.CourtVenue, errPadelCourtVenue)
+		read(sent.CourtName, &p.CourtName, errPadelCourtName)
+	}
+	read(sent.PricePerPlayer, &p.PricePerPlayer, errPadelPrice)
+	if p.PricePerPlayer != nil {
+		read(sent.Currency, &p.Currency, errPadelCurrency)
+	}
+	// Null means nothing to pay, but a field that was left out or misspelled doesn't.
+	if err == nil && sent.PricePerPlayer == nil {
+		err = errPadelNoPrice
+	}
+	return err
 }
 
 type PadelDetailsAPI struct {
-	Level           string `json:"level"`
-	DurationMinutes int    `json:"duration_minutes"`
-	CourtBooked     *bool  `json:"court_booked"`
-	CourtPayment    *bool  `json:"court_payment"`
-	CourtCost       string `json:"court_cost"`
+	AllLevels       *bool    `json:"all_levels"`
+	LevelMin        *float64 `json:"level_min"` // null if all levels are welcome, like level_max
+	LevelMax        *float64 `json:"level_max"`
+	DurationMinutes int      `json:"duration_minutes"`
+	CourtBooked     *bool    `json:"court_booked"`
+	CourtVenue      string   `json:"court_venue"`
+	CourtName       string   `json:"court_name"`
+	PricePerPlayer  *float64 `json:"price_per_player"` // null if there is nothing to pay
+	Currency        string   `json:"currency"`
 }
 
 func (p *PadelDetails) ToAPI() *PadelDetailsAPI {
 	return &PadelDetailsAPI{
-		Level:           p.Level,
+		AllLevels:       p.AllLevels,
+		LevelMin:        p.LevelMin,
+		LevelMax:        p.LevelMax,
 		DurationMinutes: p.DurationMinutes,
 		CourtBooked:     p.CourtBooked,
-		CourtPayment:    p.CourtPayment,
-		CourtCost:       p.CourtCost,
+		CourtVenue:      p.CourtVenue,
+		CourtName:       p.CourtName,
+		PricePerPlayer:  p.PricePerPlayer,
+		Currency:        p.Currency,
 	}
 }
 
@@ -114,23 +157,35 @@ func savePadelDetails(tx *gorm.DB, eventID uint, padel *PadelDetails) error {
 	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(padel).Error
 }
 
-// IsPadelLevelFilter reports whether events can be filtered by the level. Those for all
-// levels match every one of them.
-func IsPadelLevelFilter(s string) bool {
-	switch s {
-	case PadelLevelBeginner, PadelLevelIntermediate, PadelLevelAdvanced:
-		return true
-	}
-	return false
+// IsPadelLevel reports whether the number is a level that a player or an event can have.
+func IsPadelLevel(level float64) bool {
+	return level >= minPadelLevel && level <= maxPadelLevel && hasDecimals(level, 1)
 }
 
-// validatePadelDetails also trims the cost, or removes it if there is nothing to pay.
+// hasDecimals reports whether the number has at most that many decimals. It compares with
+// the closest float64 to the rounded number, which is what reading 3.4 gives.
+func hasDecimals(number float64, decimals int) bool {
+	factor := math.Pow10(decimals)
+	return math.Round(number*factor)/factor == number
+}
+
+// validatePadelDetails also trims the texts, and removes the values that don't apply.
 func validatePadelDetails(p *PadelDetails) error {
 	if p == nil {
 		return errPadelRequired
 	}
-	if p.Level != PadelLevelAll && !IsPadelLevelFilter(p.Level) {
-		return errPadelLevel
+	if p.AllLevels == nil {
+		return errPadelAllLevels
+	}
+	if *p.AllLevels {
+		p.LevelMin, p.LevelMax = nil, nil
+	} else {
+		if p.LevelMin == nil || p.LevelMax == nil || !IsPadelLevel(*p.LevelMin) || !IsPadelLevel(*p.LevelMax) {
+			return errPadelLevels
+		}
+		if *p.LevelMin > *p.LevelMax {
+			return errPadelLevelOrder
+		}
 	}
 	if p.DurationMinutes < minPadelMinutes || p.DurationMinutes > maxPadelMinutes {
 		return errPadelDuration
@@ -138,17 +193,28 @@ func validatePadelDetails(p *PadelDetails) error {
 	if p.CourtBooked == nil {
 		return errPadelCourtBooked
 	}
-	if p.CourtPayment == nil {
-		return errPadelCourtPayment
+	if *p.CourtBooked {
+		var err error
+		if p.CourtVenue, err = cleanName("court venue", p.CourtVenue, maxNameLength); err != nil {
+			return err
+		}
+		if p.CourtName = strings.TrimSpace(p.CourtName); p.CourtName != "" {
+			if p.CourtName, err = cleanName("court name", p.CourtName, maxCourtNameLength); err != nil {
+				return err
+			}
+		}
+	} else {
+		p.CourtVenue, p.CourtName = "", ""
 	}
-	if !*p.CourtPayment || strings.TrimSpace(p.CourtCost) == "" {
-		p.CourtCost = ""
+	if p.PricePerPlayer == nil {
+		p.Currency = ""
 		return nil
 	}
-	cost, err := cleanName("court cost", p.CourtCost)
-	if err != nil {
-		return err
+	if price := *p.PricePerPlayer; price <= 0 || price > maxPricePerPlayer || !hasDecimals(price, 2) {
+		return errPadelPrice
 	}
-	p.CourtCost = cost
+	if !slices.Contains(padelCurrencies, p.Currency) {
+		return errPadelCurrency
+	}
 	return nil
 }

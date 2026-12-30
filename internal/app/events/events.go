@@ -325,9 +325,12 @@ func parseFilters(ctx *gin.Context, sport string) (models.Filters, error) {
 		}
 	}
 	if includes(models.SportPadel) {
-		f.Level = ctx.Query("level")
-		if f.Level != "" && !models.IsPadelLevelFilter(f.Level) {
-			return f, errors.New("level must be one of beginner, intermediate, advanced")
+		if level := ctx.Query("level"); level != "" {
+			v, err := strconv.ParseFloat(level, 64)
+			if err != nil || !models.IsPadelLevel(v) {
+				return f, errors.New("level must be a number from 1.0 to 7.0, with at most one decimal")
+			}
+			f.Level = v
 		}
 	}
 	if sport != models.SportPadel {
