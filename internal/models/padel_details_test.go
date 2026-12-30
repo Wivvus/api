@@ -48,8 +48,8 @@ func TestValidatePadelDetails(t *testing.T) {
 		levelOrder = "the lowest level can't be above the highest level"
 		duration   = "length must be a whole number of minutes between 30 and 480"
 		booked     = "say whether a court is booked"
-		noPrice    = "say what the price per player is, or that there is nothing to pay"
-		price      = "price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty if there is nothing to pay"
+		noPrice    = "say what the price per player is, or leave it empty"
+		price      = "price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty"
 		currency   = "currency must be one of EUR, GBP, USD, CHF, SEK, NOK, DKK, PLN, MAD"
 		required   = "padel details are required"
 	)

@@ -36,8 +36,8 @@ var (
 	errPadelCourtBooked = errors.New("say whether a court is booked")
 	errPadelCourtVenue  = errors.New("court venue must be text")
 	errPadelCourtName   = errors.New("court name must be text")
-	errPadelNoPrice     = errors.New("say what the price per player is, or that there is nothing to pay")
-	errPadelPrice       = errors.New("price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty if there is nothing to pay")
+	errPadelNoPrice     = errors.New("say what the price per player is, or leave it empty")
+	errPadelPrice       = errors.New("price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty")
 	errPadelCurrency    = fmt.Errorf("currency must be one of %s", strings.Join(padelCurrencies, ", "))
 )
 
@@ -52,8 +52,8 @@ type PadelDetails struct {
 	CourtBooked     *bool    `gorm:"not null"`
 	CourtVenue      string   `gorm:"not null"`          // where, such as a club; empty if no court is booked
 	CourtName       string   `gorm:"not null"`          // which court, if that is known
-	PricePerPlayer  *float64 `gorm:"type:numeric(6,2)"` // nil if there is nothing to pay
-	Currency        string   `gorm:"not null"`          // empty if there is nothing to pay
+	PricePerPlayer  *float64 `gorm:"type:numeric(6,2)"` // nil means nothing to pay if a court is booked, and otherwise that the price isn't known
+	Currency        string   `gorm:"not null"`          // empty without a price
 }
 
 // UnmarshalJSON explains values of the wrong type in words that people understand. It
@@ -95,7 +95,7 @@ func (p *PadelDetails) UnmarshalJSON(data []byte) error {
 	if p.PricePerPlayer != nil {
 		read(sent.Currency, &p.Currency, errPadelCurrency)
 	}
-	// Null means nothing to pay, but a field that was left out or misspelled doesn't.
+	// Null means that there is no price, but a field that was left out or misspelled doesn't.
 	if err == nil && sent.PricePerPlayer == nil {
 		err = errPadelNoPrice
 	}
@@ -110,7 +110,7 @@ type PadelDetailsAPI struct {
 	CourtBooked     *bool    `json:"court_booked"`
 	CourtVenue      string   `json:"court_venue"`
 	CourtName       string   `json:"court_name"`
-	PricePerPlayer  *float64 `json:"price_per_player"` // null if there is nothing to pay
+	PricePerPlayer  *float64 `json:"price_per_player"` // null means nothing to pay if a court is booked, and otherwise that the price isn't known
 	Currency        string   `json:"currency"`
 }
 

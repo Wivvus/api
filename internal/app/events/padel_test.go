@@ -141,8 +141,8 @@ func TestInvalidPadelDetails(t *testing.T) {
 		{changed("court_booked", nil), "say whether a court is booked"},
 		{without("court_venue"), "court venue is required"},
 		{changed("court_name", strings.Repeat("é", 51)), "court name must be 50 characters or fewer"},
-		{without("price_per_player"), "say what the price per player is, or that there is nothing to pay"},
-		{changed("price_per_player", 0), "price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty if there is nothing to pay"},
+		{without("price_per_player"), "say what the price per player is, or leave it empty"},
+		{changed("price_per_player", 0), "price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty"},
 		{without("currency"), "currency must be one of EUR, GBP, USD, CHF, SEK, NOK, DKK, PLN, MAD"},
 	} {
 		check(form(event, futureClock, tt.changes), tt.want)
