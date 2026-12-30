@@ -243,10 +243,10 @@ func TestSendVerificationBody(t *testing.T) {
 func TestEventBodies(t *testing.T) {
 	start := time.Date(2026, 5, 3, 9, 0, 0, 0, time.UTC)
 	tests := []struct {
-		name, want string
-		send       func() error
+		name, subject, want string
+		send                func() error
 	}{
-		{"run reminder", `Hi Zoë,
+		{"run reminder", "Reminder: Sunday 10k starts in 12 hours", `Hi Zoë,
 
 This is a reminder that you're signed up for "Sunday 10k", which starts at Sunday 3 May 2026 at 09:00 UTC.
 
@@ -255,7 +255,7 @@ View the event: https://example.com/run/1
 See you on the run!`, func() error {
 			return SendEventReminder("zoe@example.com", "Zoë", "run", "Sunday 10k", start, "https://example.com/run/1")
 		}},
-		{"ride reminder", `Hi Zoë,
+		{"ride reminder", "Reminder: Hill loop starts in 12 hours", `Hi Zoë,
 
 This is a reminder that you're signed up for "Hill loop", which starts at Sunday 3 May 2026 at 09:00 UTC.
 
@@ -264,21 +264,21 @@ View the event: https://example.com/ride/2
 See you on the ride!`, func() error {
 			return SendEventReminder("zoe@example.com", "Zoë", "ride", "Hill loop", start, "https://example.com/ride/2")
 		}},
-		{"cancelled run", `Hi Zoë,
+		{"cancelled run", "Cancelled: Sunday 10k", `Hi Zoë,
 
 The run "Sunday 10k" on Sunday 3 May 2026 at 09:00 UTC has been cancelled, because Wivvus has removed it from the site.
 
 Please don't go to the start. The organiser and everyone who had joined are being sent this email.`, func() error {
 			return SendEventCancelled("zoe@example.com", "Zoë", "run", "Sunday 10k", start)
 		}},
-		{"cancelled ride", `Hi Zoë,
+		{"cancelled ride", "Cancelled: Hill loop", `Hi Zoë,
 
 The ride "Hill loop" on Sunday 3 May 2026 at 09:00 UTC has been cancelled, because Wivvus has removed it from the site.
 
 Please don't go to the start. The organiser and everyone who had joined are being sent this email.`, func() error {
 			return SendEventCancelled("zoe@example.com", "Zoë", "ride", "Hill loop", start)
 		}},
-		{"run rating", `Hi Zoë,
+		{"run rating", "How was Sunday 10k?", `Hi Zoë,
 
 We hope you enjoyed André's Sunday 10k run! How did it go?
 
@@ -288,7 +288,7 @@ https://example.com/run/1/review
 Your feedback helps other runners find great events.`, func() error {
 			return SendRatingReminder("zoe@example.com", "Zoë", "run", "Sunday 10k", "André", "https://example.com/run/1/review")
 		}},
-		{"ride rating", `Hi Zoë,
+		{"ride rating", "How was Hill loop?", `Hi Zoë,
 
 We hope you enjoyed the Hill loop ride! How did it go?
 
@@ -298,6 +298,58 @@ https://example.com/ride/2/review
 Your feedback helps other riders find great events.`, func() error {
 			return SendRatingReminder("zoe@example.com", "Zoë", "ride", "Hill loop", "", "https://example.com/ride/2/review")
 		}},
+		{"padel reminder", "Reminder: Friday game starts in 12 hours", `Hi Zoë,
+
+This is a reminder that you're signed up for "Friday game", which starts at Sunday 3 May 2026 at 09:00 UTC.
+
+View the event: https://example.com/padel/3
+
+See you on court!`, func() error {
+			return SendEventReminder("zoe@example.com", "Zoë", "padel", "Friday game", start, "https://example.com/padel/3")
+		}},
+		{"cancelled padel", "Cancelled: Friday game", `Hi Zoë,
+
+The padel event "Friday game" on Sunday 3 May 2026 at 09:00 UTC has been cancelled, because Wivvus has removed it from the site.
+
+Please don't go to the court. The organiser and everyone who had joined are being sent this email.`, func() error {
+			return SendEventCancelled("zoe@example.com", "Zoë", "padel", "Friday game", start)
+		}},
+		{"padel rating", "How was Friday game?", `Hi Zoë,
+
+We hope you enjoyed Ana's Friday game padel event! How did it go?
+
+Leave a rating and optional comment here:
+https://example.com/padel/3/review
+
+Your feedback helps other players find great events.`, func() error {
+			return SendRatingReminder("zoe@example.com", "Zoë", "padel", "Friday game", "Ana", "https://example.com/padel/3/review")
+		}},
+		{"unknown sport reminder", "Reminder: Friday game starts in 12 hours", `Hi Zoë,
+
+This is a reminder that you're signed up for "Friday game", which starts at Sunday 3 May 2026 at 09:00 UTC.
+
+View the event: https://example.com/tennis/4
+
+See you there!`, func() error {
+			return SendEventReminder("zoe@example.com", "Zoë", "tennis", "Friday game", start, "https://example.com/tennis/4")
+		}},
+		{"cancelled unknown sport", "Cancelled: Friday game", `Hi Zoë,
+
+The event "Friday game" on Sunday 3 May 2026 at 09:00 UTC has been cancelled, because Wivvus has removed it from the site.
+
+Please don't go to the meeting point. The organiser and everyone who had joined are being sent this email.`, func() error {
+			return SendEventCancelled("zoe@example.com", "Zoë", "tennis", "Friday game", start)
+		}},
+		{"unknown sport rating", "How was Friday game?", `Hi Zoë,
+
+We hope you enjoyed the Friday game event! How did it go?
+
+Leave a rating and optional comment here:
+https://example.com/tennis/4/review
+
+Your feedback helps other people find great events.`, func() error {
+			return SendRatingReminder("zoe@example.com", "Zoë", "tennis", "Friday game", "", "https://example.com/tennis/4/review")
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -305,7 +357,10 @@ Your feedback helps other riders find great events.`, func() error {
 			if err := tt.send(); err != nil {
 				t.Fatal(err)
 			}
-			_, body, _ := strings.Cut(string(<-received), "\n\n")
+			headers, body, _ := strings.Cut(string(<-received), "\n\n")
+			if !strings.Contains(headers, "\nSubject: "+tt.subject+"\n") {
+				t.Errorf("no subject %q in %q", tt.subject, headers)
+			}
 			if got := strings.TrimSpace(body); got != tt.want {
 				t.Errorf("body = %q, want %q", got, tt.want)
 			}

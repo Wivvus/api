@@ -530,9 +530,13 @@ func TestAdminDeletesUpcomingEvent(t *testing.T) {
 				t.Errorf("%d attempts, want %d", a.attempts, want)
 			}
 			message := a.emails["ana@example.com"]
+			place := "the start"
+			if sport == models.SportPadel {
+				place = "the court"
+			}
 			for _, want := range []string{
-				"To: ana@example.com\n", "\n\nHi Ana,\n\nThe " + sport + " \"Café", "on Wednesday 1 July 2099 at 09:30 BST has been cancelled",
-				"Wivvus has removed it", "Please don't go to the start. The organiser and everyone who had joined are being sent this email.",
+				"To: ana@example.com\n", "\n\nHi Ana,\n\nThe " + models.EventNoun(sport) + " \"Café", "on Wednesday 1 July 2099 at 09:30 BST has been cancelled",
+				"Wivvus has removed it", "Please don't go to " + place + ". The organiser and everyone who had joined are being sent this email.",
 			} {
 				if !strings.Contains(message, want) {
 					t.Errorf("no %q in %s", want, message)

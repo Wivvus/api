@@ -66,7 +66,7 @@ This is a reminder that you're signed up for "%s", which starts at %s.
 
 View the event: %s
 
-See you on the %s!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), eventURL, sport)
+See you %s!`, name, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), eventURL, wordsFor(sport).seeYou)
 
 	msg := buildMessage(from, toEmail, subject, body)
 
@@ -96,10 +96,7 @@ func SendRatingReminder(toEmail, name, sport, eventName, creatorName, eventURL s
 	if creatorName != "" {
 		ownerPossessive = creatorName + "'s"
 	}
-	participants := "runners"
-	if sport == "ride" {
-		participants = "riders"
-	}
+	words := wordsFor(sport)
 	body := fmt.Sprintf(`Hi %s,
 
 We hope you enjoyed %s %s %s! How did it go?
@@ -107,7 +104,7 @@ We hope you enjoyed %s %s %s! How did it go?
 Leave a rating and optional comment here:
 %s
 
-Your feedback helps other %s find great events.`, name, ownerPossessive, eventName, sport, eventURL, participants)
+Your feedback helps other %s find great events.`, name, ownerPossessive, eventName, words.noun, eventURL, words.participants)
 
 	msg := buildMessage(from, toEmail, subject, body)
 
@@ -133,11 +130,12 @@ func SendEventCancelled(toEmail, name, sport, eventName string, startTime time.T
 	}
 
 	subject := fmt.Sprintf("Cancelled: %s", eventName)
+	words := wordsFor(sport)
 	body := fmt.Sprintf(`Hi %s,
 
 The %s "%s" on %s has been cancelled, because Wivvus has removed it from the site.
 
-Please don't go to the start. The organiser and everyone who had joined are being sent this email.`, name, sport, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"))
+Please don't go to %s. The organiser and everyone who had joined are being sent this email.`, name, words.noun, eventName, startTime.Format("Monday 2 January 2006 at 15:04 MST"), words.place)
 
 	msg := buildMessage(from, toEmail, subject, body)
 

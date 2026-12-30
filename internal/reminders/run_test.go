@@ -168,9 +168,9 @@ func TestEmailsAboutPadel(t *testing.T) {
 		if !strings.Contains(message, "https://example.com/padel/") {
 			t.Errorf("no link to the event in %s", message)
 		}
-		if strings.Contains(message, "Reminder: Soon") {
+		if strings.Contains(message, "Reminder: Soon") && strings.Contains(message, "See you on court!") {
 			reminders++
-		} else if strings.Contains(message, "To: zoe@example.com") && strings.Contains(message, "/review\n") && strings.Contains(message, "Played") {
+		} else if strings.Contains(message, "To: zoe@example.com") && strings.Contains(message, "/review\n") && strings.Contains(message, "Played padel event!") {
 			requests++
 		}
 	}
