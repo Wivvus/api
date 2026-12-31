@@ -1,7 +1,6 @@
 package models
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -143,9 +142,10 @@ func startOfDay(date time.Time, days int, loc *time.Location) time.Time {
 // UpdateAsAdmin does the same as Update for an admin's edit, which can also be of a past
 // event, and records what changed. If nothing did, nothing is saved. Only the ID, the
 // editable fields and the timezone of event are used. The error is an InvalidEditError if
-// the edit isn't valid.
-func (e *EventRepo) UpdateAsAdmin(admin *User, event *Event, details SportDetails, options []string) error {
-	return db.Transaction(func(tx *gorm.DB) error {
+// the edit isn't valid, or the same as for Update if the options can't be saved.
+func (e *EventRepo) UpdateAsAdmin(admin *User, event *Event, details SportDetails, signUp SignUp) (answer *EventAPIDecorator, err error) {
+	var joining *eventJoining
+	err = db.Transaction(func(tx *gorm.DB) error {
 		existing, err := lockEvent(tx, event.ID)
 		if err != nil {
 			return err
@@ -153,39 +153,41 @@ func (e *EventRepo) UpdateAsAdmin(admin *User, event *Event, details SportDetail
 		event.Model = existing.Model
 		event.Sport = existing.Sport
 		event.CreatorUserID = existing.CreatorUserID
-		if err := validateEdit(existing, event, details); err != nil {
+		if err := validateEdit(existing, event, details, signUp); err != nil {
 			return InvalidEditError{err}
 		}
 
-		old := SportDetails{Ride: &RideDetails{}, Padel: &PadelDetails{}}
-		switch existing.Sport {
-		case SportRide:
-			err = tx.Omit("RoutePolyline").First(old.Ride, "event_id = ?", event.ID).Error
-		case SportPadel:
-			err = tx.First(old.Padel, "event_id = ?", event.ID).Error
-		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		oldOptions := []string{}
-		err = tx.Model(&EventOption{}).Where("event_id = ?", event.ID).Order("sort_order, id").Pluck("text", &oldOptions).Error
+		saved, err := loadSaved(tx, existing)
 		if err != nil {
 			return err
 		}
-		changes := eventChanges(existing, event, old, details, oldOptions, options)
-		if len(changes) == 0 {
-			*event = *existing
-			return nil
-		}
-		if err := updateEvent(tx, event, details, options); err != nil {
+		options, err := signUp.resolve(saved, event, details)
+		if err != nil {
 			return err
 		}
-		return recordAdminAction(tx, admin, AdminEdited, existing.Sport, existing.ID, existing.Name, changes)
+		changes := eventChanges(saved, event, details, options)
+		if len(changes) == 0 {
+			*event = *existing
+			joining, err = loadEventJoining(tx, event)
+			return err
+		}
+		if err := saveEvent(tx, event, details, saved.options, options); err != nil {
+			return err
+		}
+		if err := recordAdminAction(tx, admin, AdminEdited, existing.Sport, existing.ID, existing.Name, changes); err != nil {
+			return err
+		}
+		joining, err = loadEventJoining(tx, event)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return event.answer(joining), nil
 }
 
 // validateEdit does the same as ValidateEvent, but the start time can stay as it is.
-func validateEdit(existing, event *Event, details SportDetails) error {
+func validateEdit(existing, event *Event, details SportDetails, signUp SignUp) error {
 	const clock = "2006-01-02T15:04"
 	sameClock := event.LocalStartTime().Format(clock) == existing.LocalStartTime().Format(clock)
 	if sameClock && event.Timezone == existing.Timezone {
@@ -195,7 +197,7 @@ func validateEdit(existing, event *Event, details SportDetails) error {
 	}
 	// Moving the pin of a past event to another timezone leaves the time on the clock alone.
 	unchanged := event.StartTime.Equal(existing.StartTime) || (sameClock && existing.StartTime.Before(time.Now()))
-	return validateEvent(event, details, unchanged)
+	return validateEvent(event, details, signUp, unchanged)
 }
 
 // Recipient is someone to email.

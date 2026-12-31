@@ -18,9 +18,10 @@ func TestRunAndRideResponses(t *testing.T) {
 		start = `"name":"Loop","description":"Easy","start_time":"2099-07-01T09:30:00+01:00","timezone":"Europe/London","distance_km":10,`
 		end   = `"location":{"lat":51.5,"long":-0.1},"address":null,"creator_id":2,"creator_name":"Ana","creator_avatar_url":"",` +
 			`"attendee_count":1,"max_attendees":2,"creator_rating":null,"options":[{"id":`
-		run  = `{"id":1,"sport":"run",` + start + `"pace_min_km":5.5,"all_paces":true,` + end + `1,"text":"Short"}]}`
-		ride = `{"id":2,"sport":"ride",` + start +
-			`"ride":{"avg_speed_kmh":25,"all_speeds":false,"ride_type":"road","elevation_gain_m":0,"route_url":""},` + end + `2,"text":"Short"}]}`
+		signUp = `"text":"Short","max_attendees":2,"price_per_player":null,"attendee_count":1}]}`
+		run    = `{"id":1,"sport":"run",` + start + `"pace_min_km":5.5,"all_paces":true,` + end + `1,"text":"Short"}],"sign_up_options":[{"id":1,` + signUp
+		ride   = `{"id":2,"sport":"ride",` + start +
+			`"ride":{"avg_speed_kmh":25,"all_speeds":false,"ride_type":"road","elevation_gain_m":0,"route_url":""},` + end + `2,"text":"Short"}],"sign_up_options":[{"id":2,` + signUp
 		created = `,"message":"event received succesfully","success":true}`
 	)
 	expect := func(want, got string) {

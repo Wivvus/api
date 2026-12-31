@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wivvus/api/internal/dbtest"
+	"gorm.io/gorm"
 )
 
 func TestValidateCreationKey(t *testing.T) {
@@ -67,10 +68,31 @@ func newRun(creator uint, key, name string) *Event {
 	return run
 }
 
+// texts is what websites that only know options as texts send.
+func texts(options ...string) SignUp {
+	return SignUp{Legacy: LegacySignUp{Texts: options}}
+}
+
+func optionsOf(t *testing.T, eventID uint) []*EventOptionAPI {
+	t.Helper()
+	options, err := loadOptions(db, &Event{Model: gorm.Model{ID: eventID}}, nil)
+	if err != nil {
+		t.Error(err)
+	}
+	return textsAPI(options)
+}
+
+// choiceOf returns the option that is stored for someone attending.
+func choiceOf(eventID, userID uint) *uint {
+	attendance := Attendance{}
+	db.First(&attendance, "event_id = ? AND user_id = ?", eventID, userID)
+	return attendance.EventOptionID
+}
+
 func mustCreate(t *testing.T, run *Event, options ...string) (created bool) {
 	t.Helper()
 	er := EventRepo{}
-	created, err := er.Create(run, SportDetails{}, options)
+	_, created, err := er.Create(run, SportDetails{}, texts(options...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,10 +119,10 @@ func TestCreateRunSimultaneously(t *testing.T) {
 		wg.Go(func() {
 			er := EventRepo{}
 			runs[i] = newRun(1, testKey, "Hill reps")
-			created[i], errs[i] = er.Create(runs[i], SportDetails{}, []string{"5 km", "10 km"})
+			_, created[i], errs[i] = er.Create(runs[i], SportDetails{}, texts("5 km", "10 km"))
 			// Everything must be there as soon as any of the requests is answered.
-			or, ar := EventOptionRepo{}, AttendanceRepo{}
-			if n := len(or.ForEvent(runs[i].ID)); n != 2 {
+			ar := AttendanceRepo{}
+			if n := len(optionsOf(t, runs[i].ID)); n != 2 {
 				t.Errorf("run has %d options, want 2", n)
 			}
 			if !ar.IsAttending(runs[i].ID, 1) {
@@ -146,10 +168,10 @@ func TestCreateRunSeparately(t *testing.T) {
 
 func TestRepeatedCreateRun(t *testing.T) {
 	connectPostgres(t)
-	ar, or := AttendanceRepo{}, EventOptionRepo{}
+	ar := AttendanceRepo{}
 	first := newRun(1, testKey, "Hill reps")
 	mustCreate(t, first, "5 km", "10 km")
-	options := or.ForEvent(first.ID)
+	options := optionsOf(t, first.ID)
 	if err := ar.Attend(first.ID, 2, &options[1].ID); err != nil {
 		t.Fatal(err)
 	}
@@ -164,10 +186,10 @@ func TestRepeatedCreateRun(t *testing.T) {
 	if same.ID != first.ID || !same.CreatedAt.Equal(first.CreatedAt.Truncate(time.Microsecond)) {
 		t.Errorf("got run %d from %v, want %d from %v", same.ID, same.CreatedAt, first.ID, first.CreatedAt)
 	}
-	if after := or.ForEvent(first.ID); len(after) != 2 || *after[0] != *options[0] || *after[1] != *options[1] {
+	if after := optionsOf(t, first.ID); len(after) != 2 || *after[0] != *options[0] || *after[1] != *options[1] {
 		t.Error("options changed")
 	}
-	if id := ar.MyOptionID(first.ID, 2); id == nil || *id != options[1].ID {
+	if id := choiceOf(first.ID, 2); id == nil || *id != options[1].ID {
 		t.Error("an attendee's option changed")
 	}
 	if ar.IsAttending(first.ID, 1) {
@@ -187,7 +209,7 @@ func TestRepeatedCreateRun(t *testing.T) {
 		if len(runs) != 1 || runs[0].ID != first.ID || runs[0].Name != name {
 			t.Errorf("changes to %q weren't saved", name)
 		}
-		if after := or.ForEvent(first.ID); len(after) != 1 || *after[0] != *options[1] {
+		if after := optionsOf(t, first.ID); len(after) != 1 || *after[0] != *options[1] {
 			t.Error("changed options weren't saved")
 		}
 	}
@@ -206,7 +228,8 @@ func TestRepeatedCreateRunRefused(t *testing.T) {
 		{"edited", func(run *Event) error {
 			er := EventRepo{}
 			run.Name = "Edited"
-			return er.Update(run, SportDetails{}, nil)
+			_, err := er.Update(run, SportDetails{}, SignUp{})
+			return err
 		}, ErrRepeatEdited},
 	}
 	for _, tt := range tests {
@@ -220,7 +243,7 @@ func TestRepeatedCreateRunRefused(t *testing.T) {
 			before, after := Event{}, Event{}
 			db.Unscoped().First(&before)
 			er := EventRepo{}
-			created, err := er.Create(newRun(1, testKey, "Hill reps"), SportDetails{}, nil)
+			_, created, err := er.Create(newRun(1, testKey, "Hill reps"), SportDetails{}, SignUp{})
 			if created || err != tt.want {
 				t.Errorf("Create = %v, %v, want false, %v", created, err, tt.want)
 			}
@@ -250,7 +273,7 @@ func TestCreateRunWaitsForFirstRequest(t *testing.T) {
 			go func() {
 				er := EventRepo{}
 				var err error
-				created, err = er.Create(second, SportDetails{}, []string{"5 km"})
+				_, created, err = er.Create(second, SportDetails{}, texts("5 km"))
 				done <- err
 			}()
 			waitForLock(t, done)

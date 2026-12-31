@@ -1,7 +1,6 @@
 package models
 
 import (
-	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -60,7 +59,11 @@ func recordAdminAction(tx *gorm.DB, admin *User, action, kind string, id uint, n
 
 // eventChanges compares an event as it is stored with an edit. Both have the details
 // of the event's sport.
-func eventChanges(old, edited *Event, oldDetails, editedDetails SportDetails, oldOptions, editedOptions []string) AdminChanges {
+//
+// The options are recorded with all their values if anything about them changed. New ones get
+// their ID when they are saved, so the changes must be recorded after that.
+func eventChanges(saved *savedEvent, edited *Event, editedDetails SportDetails, editedOptions []*EventOption) AdminChanges {
+	old, oldDetails := saved.event, saved.details
 	changes := AdminChanges{}
 	add := func(field string, changed bool, oldValue, newValue any) {
 		if changed {
@@ -75,10 +78,7 @@ func eventChanges(old, edited *Event, oldDetails, editedDetails SportDetails, ol
 	add("pace_min_km", old.PaceMinKm != edited.PaceMinKm, old.PaceMinKm, edited.PaceMinKm)
 	add("all_paces", old.AllPaces != edited.AllPaces, old.AllPaces, edited.AllPaces)
 	add("location", old.Location != edited.Location, old.Location, edited.Location)
-	add("max_attendees", !equalOrNil(old.MaxAttendees, edited.MaxAttendees), old.MaxAttendees, edited.MaxAttendees)
-	// Empty options aren't saved.
-	editedOptions = slices.DeleteFunc(slices.Clone(editedOptions), func(text string) bool { return text == "" })
-	add("options", !slices.Equal(oldOptions, editedOptions), oldOptions, editedOptions)
+	add("options", !sameOptions(saved.options, editedOptions), saved.options, editedOptions)
 	switch old.Sport {
 	case SportRide:
 		oldRide, editedRide := oldDetails.Ride, editedDetails.Ride
@@ -96,7 +96,6 @@ func eventChanges(old, edited *Event, oldDetails, editedDetails SportDetails, ol
 		add("court_booked", !equalOrNil(oldPadel.CourtBooked, editedPadel.CourtBooked), oldPadel.CourtBooked, editedPadel.CourtBooked)
 		add("court_venue", oldPadel.CourtVenue != editedPadel.CourtVenue, oldPadel.CourtVenue, editedPadel.CourtVenue)
 		add("court_name", oldPadel.CourtName != editedPadel.CourtName, oldPadel.CourtName, editedPadel.CourtName)
-		add("price_per_player", !equalOrNil(oldPadel.PricePerPlayer, editedPadel.PricePerPlayer), oldPadel.PricePerPlayer, editedPadel.PricePerPlayer)
 		add("currency", oldPadel.Currency != editedPadel.Currency, oldPadel.Currency, editedPadel.Currency)
 	}
 	return changes

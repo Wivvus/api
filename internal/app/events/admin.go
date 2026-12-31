@@ -155,18 +155,15 @@ func adminUpdate(ctx *gin.Context) {
 		return
 	}
 	body.Event.Model = existing.Model
-	if !body.MaxAttendees.sent {
-		body.Event.MaxAttendees = existing.MaxAttendees
-	}
 
 	er := models.EventRepo{}
-	err := er.UpdateAsAdmin(admin, &body.Event, body.details(), body.Options)
+	answer, err := er.UpdateAsAdmin(admin, &body.Event, body.details(), body.signUp)
 	var invalid models.InvalidEditError
 	if errors.As(err, &invalid) {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": invalid.Error()})
 		return
 	}
-	respondToUpdate(ctx, &body.Event, err)
+	respondToUpdate(ctx, &body.Event, answer, err)
 }
 
 func adminDelete(ctx *gin.Context) {

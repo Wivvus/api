@@ -1,7 +1,7 @@
 package models
 
 import (
-	"errors"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -10,13 +10,16 @@ import (
 type Attendance struct {
 	EventID            uint  `gorm:"primaryKey"`
 	UserID             uint  `gorm:"primaryKey"`
-	EventOptionID      *uint `gorm:"default:null"`
+	EventOptionID      *uint `gorm:"default:null"` // see chosenOption
 	ReminderSent       bool
 	RatingReminderSent bool
 }
 
-// ErrEventFull means that an event has as many people as its organiser allows.
-var ErrEventFull = errors.New("event is full")
+// FullError means that an option has as many people as its organiser allows. It is safe to send
+// to the client.
+type FullError string
+
+func (e FullError) Error() string { return string(e) }
 
 type AttendeeInfo struct {
 	Name       string  `json:"name"`
@@ -27,16 +30,18 @@ type AttendeeInfo struct {
 type AttendeesResponse struct {
 	Attendees   []*AttendeeInfo `json:"attendees"`
 	IsAttending bool            `json:"is_attending"`
-	MyOptionID  *uint           `json:"my_option_id"`
-	// MaxAttendees belongs with the number of attendees, as the organiser may just have changed it.
-	MaxAttendees *int `json:"max_attendees"`
+	MyOptionID  *uint           `json:"my_option_id"` // null if not attending, or if the option has no ID
+	// SignUpOptions belong with the attendees, as the organiser may just have changed them.
+	SignUpOptions []*SignUpOptionAPI `json:"sign_up_options"`
+	MaxAttendees  *int               `json:"max_attendees"` // see legacyMaxOnPage
 }
 
 type AttendanceRepo struct{}
 
-// Attend adds an attendee, or changes the option of someone who already is one. It returns
-// ErrEventFull if there is no place for someone new, gorm.ErrRecordNotFound if the event no
-// longer exists, and ErrUserDeleted if the user doesn't.
+// Attend adds an attendee, or changes the option of someone who already is one. Without an
+// option, they take the first one. If it returns an error, nothing has changed: a FullError if
+// the option has no place for someone else, ErrOptionGone if it isn't one of the event's,
+// gorm.ErrRecordNotFound if the event no longer exists, and ErrUserDeleted if the user doesn't.
 func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := keepUser(tx, userID); err != nil {
@@ -57,28 +62,44 @@ func (a *AttendanceRepo) Attend(eventID, userID uint, optionID *uint) error {
 func attend(tx *gorm.DB, event *Event, userID uint, optionID *uint) error {
 	reminderSent := !event.StartTime.IsZero() && event.StartTime.Before(time.Now().Add(12*time.Hour))
 
+	options, err := loadOptions(tx, event, nil)
+	if err != nil {
+		return err
+	}
+	position, found := chosenOption(options, optionID)
+	if !found {
+		return ErrOptionGone
+	}
+	chosen := options[position].storedID()
 	var existing Attendance
 	result := tx.Where("event_id = ? AND user_id = ?", event.ID, userID).First(&existing)
+	current := -1
+	if result.Error == nil {
+		current, _ = chosenOption(options, existing.EventOptionID)
+	}
+	if limit := options[position].MaxAttendees; limit != nil && position != current {
+		counts, err := countPerOption(tx, event.ID, options)
+		if err != nil {
+			return err
+		}
+		if counts[position] >= int64(*limit) {
+			if len(options) == 1 {
+				return FullError("this " + EventNoun(event.Sport) + " is full")
+			}
+			return FullError(fmt.Sprintf("\"%s\" is full", options[position].Text))
+		}
+	}
 	if result.Error != nil {
 		// Not found — create
-		if event.MaxAttendees != nil {
-			count, err := countForEvent(tx, event.ID)
-			if err != nil {
-				return err
-			}
-			if count >= int64(*event.MaxAttendees) {
-				return ErrEventFull
-			}
-		}
 		return tx.Create(&Attendance{
 			EventID:       event.ID,
 			UserID:        userID,
-			EventOptionID: optionID,
+			EventOptionID: chosen,
 			ReminderSent:  reminderSent,
 		}).Error
 	}
 	// Found — update option
-	return tx.Model(&existing).Update("event_option_id", optionID).Error
+	return tx.Model(&existing).Update("event_option_id", chosen).Error
 }
 
 func (a *AttendanceRepo) AttendeesNeedingReminderForEvent(eventID uint) []*User {
@@ -113,23 +134,36 @@ func (a *AttendanceRepo) IsAttending(eventID, userID uint) bool {
 	return count > 0
 }
 
-func (a *AttendanceRepo) CountForEvent(eventID uint) int64 {
-	count, _ := countForEvent(db, eventID)
+func (a *AttendanceRepo) CountForEvent(eventID uint) (count int64) {
+	db.Model(&Attendance{}).Where("event_id = ?", eventID).Count(&count)
 	return count
 }
 
-// countForEvent returns the number of people that is shown, and that a limit applies to.
-func countForEvent(tx *gorm.DB, eventID uint) (count int64, err error) {
-	err = tx.Model(&Attendance{}).Where("event_id = ?", eventID).Count(&count).Error
-	return count, err
-}
-
-func (a *AttendanceRepo) MyOptionID(eventID, userID uint) *uint {
-	var att Attendance
-	if db.Where("event_id = ? AND user_id = ?", eventID, userID).First(&att).Error != nil {
-		return nil
+// ForEvent returns who attends an event, and what that means for the user.
+func (a *AttendanceRepo) ForEvent(event *Event, userID uint) (*AttendeesResponse, error) {
+	joining, err := loadEventJoining(db, event)
+	if err != nil {
+		return nil, err
 	}
-	return att.EventOptionID
+	attendees, err := attendeesForEvent(event.ID)
+	if err != nil {
+		return nil, err
+	}
+	var own []*Attendance
+	if err := db.Where("event_id = ? AND user_id = ?", event.ID, userID).Find(&own).Error; err != nil {
+		return nil, err
+	}
+	answer := &AttendeesResponse{
+		Attendees:     attendees,
+		IsAttending:   len(own) > 0,
+		SignUpOptions: joining.optionsAPI(),
+		MaxAttendees:  legacyMaxOnPage(event, joining.options, joining.counts),
+	}
+	if answer.IsAttending {
+		position, _ := chosenOption(joining.options, own[0].EventOptionID)
+		answer.MyOptionID = joining.options[position].storedID()
+	}
+	return answer, nil
 }
 
 type attendeeRow struct {
@@ -138,16 +172,19 @@ type attendeeRow struct {
 	OptionText *string
 }
 
-func (a *AttendanceRepo) AttendeesForEvent(eventID uint) []*AttendeeInfo {
+func attendeesForEvent(eventID uint) ([]*AttendeeInfo, error) {
 	var rows []attendeeRow
-	db.Table("users").
+	err := db.Table("users").
 		Select("users.name, users.avatar_url, event_options.text AS option_text").
 		Joins("JOIN attendances ON attendances.user_id = users.id AND attendances.event_id = ?", eventID).
-		Joins("LEFT JOIN event_options ON event_options.id = attendances.event_option_id").
-		Scan(&rows)
+		Joins("LEFT JOIN event_options ON event_options.id = attendances.event_option_id AND event_options.event_id = attendances.event_id").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("failed to load attendees: %w", err)
+	}
 	result := make([]*AttendeeInfo, len(rows))
 	for i, r := range rows {
 		result[i] = &AttendeeInfo{Name: r.Name, AvatarURL: r.AvatarURL, OptionText: r.OptionText}
 	}
-	return result
+	return result, nil
 }

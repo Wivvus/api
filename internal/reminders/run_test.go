@@ -149,7 +149,7 @@ func TestEmailsAboutPadel(t *testing.T) {
 	for name, start := range map[string]time.Duration{"Soon": 12*time.Hour + time.Minute, "Played": -12 * time.Hour} {
 		event := &models.Event{Sport: models.SportPadel, Name: name, StartTime: time.Now().Add(start), Timezone: "UTC", CreatorUserID: 1}
 		details := models.SportDetails{Padel: &models.PadelDetails{AllLevels: &yes, DurationMinutes: 90, CourtBooked: &no}}
-		if _, err := (&models.EventRepo{}).Create(event, details, nil); err != nil {
+		if _, _, err := (&models.EventRepo{}).Create(event, details, models.SignUp{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := (&models.AttendanceRepo{}).Attend(event.ID, 2, nil); err != nil {

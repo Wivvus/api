@@ -36,7 +36,8 @@ func TestPadelEvent(t *testing.T) {
 		saved = `{"id":1,"sport":"padel","name":"Doubles","description":"","start_time":"2099-07-01T09:30:00+01:00","timezone":"Europe/London","distance_km":0,` +
 			`"padel":{"all_levels":false,"level_min":3.4,"level_max":4,"duration_minutes":90,"court_booked":true,"court_venue":"Club Norte","court_name":"Centre court","price_per_player":6.5,"currency":"EUR"},` +
 			`"location":{"lat":51.5,"long":-0.1},"address":null,"creator_id":2,"creator_name":"Ana","creator_avatar_url":"",` +
-			`"attendee_count":1,"max_attendees":8,"creator_rating":null,"options":[{"id":1,"text":"Early"},{"id":2,"text":"Late"}]}`
+			`"attendee_count":1,"max_attendees":8,"creator_rating":null,"options":[{"id":1,"text":"Early"},{"id":2,"text":"Late"}],` +
+			`"sign_up_options":[{"id":1,"text":"Early","max_attendees":8,"price_per_player":6.5,"attendee_count":1},{"id":2,"text":"Late","max_attendees":null,"price_per_player":6.5,"attendee_count":0}]}`
 	)
 	if got, want := a.send(ana, http.MethodPost, "/padel", body, http.StatusOK), `{"event":`+saved+`,"message":"event received succesfully","success":true}`; got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -170,9 +171,9 @@ func TestAdminEditsPadel(t *testing.T) {
 	edit(map[string]any{"all_levels": true, "duration_minutes": 60, "court_booked": false, "price_per_player": nil})
 	prefix := fmt.Sprintf("edit padel %d Doubles: ", event.ID)
 	want := []string{
-		prefix + `{"level_max":{"new":4.5,"old":3.9},"price_per_player":{"new":7.25,"old":6.5}}`,
+		prefix + `{"level_max":{"new":4.5,"old":3.9},"options":{"new":[{"price_per_player":7.25,"text":""}],"old":[{"price_per_player":6.5,"text":""}]}}`,
 		prefix + `{"all_levels":{"new":true,"old":false},"court_booked":{"new":false,"old":true},"court_name":{"new":"","old":"3"},"court_venue":{"new":"","old":"Club Norte"},` +
-			`"currency":{"new":"","old":"EUR"},"duration_minutes":{"new":60,"old":90},"level_max":{"new":null,"old":4.5},"level_min":{"new":null,"old":3.4},"price_per_player":{"new":null,"old":7.25}}`,
+			`"currency":{"new":"","old":"EUR"},"duration_minutes":{"new":60,"old":90},"level_max":{"new":null,"old":4.5},"level_min":{"new":null,"old":3.4},"options":{"new":[{"text":""}],"old":[{"price_per_player":7.25,"text":""}]}}`,
 	}
 	a.expectActions(want...)
 	saved := map[string]any{"all_levels": true, "level_min": nil, "level_max": nil, "duration_minutes": 60.0,
@@ -218,7 +219,7 @@ func TestListFiltersWithPadel(t *testing.T) {
 		if change != nil {
 			change(event, details)
 		}
-		if _, err := (&models.EventRepo{}).Create(event, details, nil); err != nil {
+		if _, _, err := (&models.EventRepo{}).Create(event, details, models.SignUp{}); err != nil {
 			t.Fatal(err)
 		}
 	}

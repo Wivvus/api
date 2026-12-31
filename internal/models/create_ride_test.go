@@ -24,7 +24,7 @@ func TestCreateRideSimultaneously(t *testing.T) {
 		wg.Go(func() {
 			er, rr := EventRepo{}, RideDetailsRepo{}
 			ride := newRide(1, "Sunday loop")
-			created, err := er.Create(ride, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad, AvgSpeedKmh: 25}}, []string{"Long route"})
+			_, created, err := er.Create(ride, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad, AvgSpeedKmh: 25}}, texts("Long route"))
 			if err != nil {
 				t.Errorf("request failed: %v", err)
 				return
@@ -51,7 +51,7 @@ func TestRepeatedCreateRide(t *testing.T) {
 	connectPostgres(t)
 	er, rr := EventRepo{}, RideDetailsRepo{}
 	first := newRide(1, "Sunday loop")
-	if _, err := er.Create(first, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad, AvgSpeedKmh: 25, ElevationGainM: 300}}, nil); err != nil {
+	if _, _, err := er.Create(first, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad, AvgSpeedKmh: 25, ElevationGainM: 300}}, SignUp{}); err != nil {
 		t.Fatal(err)
 	}
 	line := gpx.Polyline{{{41, 2}, {42, 3}}}
@@ -59,7 +59,7 @@ func TestRepeatedCreateRide(t *testing.T) {
 	// The second repeat arrives after the route was uploaded, which must not count as an edit.
 	for _, key := range []string{"gpx/a.gpx", ""} {
 		again := newRide(1, "Longer loop")
-		created, err := er.Create(again, SportDetails{Ride: &RideDetails{RideType: RideTypeGravel, AllSpeeds: true}}, nil)
+		_, created, err := er.Create(again, SportDetails{Ride: &RideDetails{RideType: RideTypeGravel, AllSpeeds: true}}, SignUp{})
 		if created || err != nil || again.ID != first.ID {
 			t.Fatalf("Create = %v, %v with ID %d, want false, nil with ID %d", created, err, again.ID, first.ID)
 		}
@@ -78,15 +78,15 @@ func TestRepeatedCreateRide(t *testing.T) {
 
 	// Someone else can use the same key.
 	other := newRide(2, "Other loop")
-	if created, err := er.Create(other, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}}, nil); !created || err != nil || other.ID == first.ID {
+	if _, created, err := er.Create(other, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}}, SignUp{}); !created || err != nil || other.ID == first.ID {
 		t.Errorf("another user: Create = %v, %v with ID %d", created, err, other.ID)
 	}
 
 	first.Name = "Edited"
-	if err := er.Update(first, SportDetails{Ride: &RideDetails{RideType: RideTypeMTB}}, nil); err != nil {
+	if _, err := er.Update(first, SportDetails{Ride: &RideDetails{RideType: RideTypeMTB}}, SignUp{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := er.Create(newRide(1, "Sunday loop"), SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}}, nil); err != ErrRepeatEdited {
+	if _, _, err := er.Create(newRide(1, "Sunday loop"), SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}}, SignUp{}); err != ErrRepeatEdited {
 		t.Errorf("repeat after an edit: %v", err)
 	}
 	if details := rr.ForEvent(first.ID); details.RideType != RideTypeMTB {
@@ -102,7 +102,7 @@ func TestCreateWithKeyOfAnotherSport(t *testing.T) {
 			create := func(sport, name string) error {
 				event := newRun(1, testKey, name)
 				event.Sport = sport
-				_, err := er.Create(event, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}, Padel: validPadel()}, nil)
+				_, _, err := er.Create(event, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}, Padel: validPadel()}, SignUp{})
 				return err
 			}
 			if err := create(first, "First"); err != nil {

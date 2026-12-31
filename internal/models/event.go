@@ -10,17 +10,14 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const (
-	minMaxAttendees = 2 // the organiser and someone else
-	maxMaxAttendees = 10000
-)
-
 // ErrInvalidMaxAttendees is safe to send to the client.
 var ErrInvalidMaxAttendees = errors.New("the maximum number of people must be a whole number between 2 and 10,000, or empty for no limit")
 
 type Events []*Event
 
-func (e Events) ToAPI() []*EventAPIDecorator {
+// ToAPI returns an error if the sign-up options or padel details can't be loaded, as edit forms
+// send them back, which would save the wrong ones.
+func (e Events) ToAPI() ([]*EventAPIDecorator, error) {
 	ret := []*EventAPIDecorator{}
 
 	ids := map[string][]uint{}
@@ -29,13 +26,19 @@ func (e Events) ToAPI() []*EventAPIDecorator {
 	}
 	rdr := &RideDetailsRepo{}
 	rides := rdr.ForEvents(ids[SportRide])
-	pdr := &PadelDetailsRepo{}
-	padel := pdr.ForEvents(ids[SportPadel])
+	padel, err := loadPadelDetails(db, ids[SportPadel]...)
+	if err != nil {
+		return nil, err
+	}
 
 	for _, ev := range e {
-		ret = append(ret, ev.toAPI(SportDetails{Ride: rides[ev.ID], Padel: padel[ev.ID]}))
+		joining, err := loadJoining(db, ev, padel[ev.ID])
+		if err != nil {
+			return nil, err
+		}
+		ret = append(ret, ev.toAPI(rides[ev.ID], joining))
 	}
-	return ret
+	return ret, nil
 }
 
 type Event struct {
@@ -52,9 +55,12 @@ type Event struct {
 	Location      Location  `json:"location" gorm:"embedded"`
 	CreatorUserID uint      `json:"creator_id" gorm:"uniqueIndex:idx_events_creation_key,priority:1"`
 	Timezone      string    `json:"timezone"`
-	// MaxAttendees limits how many people can join, including the organiser. Nil means no
-	// limit. Requests are read separately, to tell a missing value from null.
+	// MaxAttendees limits how many people can choose the first option, or join if there are no
+	// options, including the organiser. Nil means no limit. EventOption has the other limits.
 	MaxAttendees *int `json:"-"`
+	// PerOption means that the options were saved with their own maximum and price. Otherwise the
+	// price in PadelDetails is for all of them, as for all events from before that was possible.
+	PerOption bool `json:"-" gorm:"not null;default:false"`
 	// CreationKey identifies the form that the event was created from, so that a
 	// repeated request doesn't create it again. Nil if the client sent no key.
 	CreationKey *string `json:"-" gorm:"size:64;uniqueIndex:idx_events_creation_key,priority:2"`
@@ -78,29 +84,36 @@ type EventAPIDecorator struct {
 	CreatorName      string            `json:"creator_name"`
 	CreatorAvatarURL string            `json:"creator_avatar_url"`
 	AttendeeCount    int64             `json:"attendee_count"`
-	MaxAttendees     *int              `json:"max_attendees"` // null for no limit
+	MaxAttendees     *int              `json:"max_attendees"` // see legacyMax
 	CreatorRating    *float64          `json:"creator_rating"`
-	Options          []*EventOptionAPI `json:"options"`
+	Options          []*EventOptionAPI `json:"options"` // only for older websites, like MaxAttendees
+	// SignUpOptions always has at least one.
+	SignUpOptions []*SignUpOptionAPI `json:"sign_up_options"`
 }
 
-func (e *Event) ToAPI() *EventAPIDecorator {
-	details := SportDetails{}
-	switch e.Sport {
-	case SportRide:
-		rdr := &RideDetailsRepo{}
-		details.Ride = rdr.ForEvent(e.ID)
-	case SportPadel:
-		pdr := &PadelDetailsRepo{}
-		details.Padel = pdr.ForEvent(e.ID)
+// ToAPI returns an error in the same cases as Events.ToAPI.
+func (e *Event) ToAPI() (*EventAPIDecorator, error) {
+	joining, err := loadEventJoining(db, e)
+	if err != nil {
+		return nil, err
 	}
-	return e.toAPI(details)
+	return e.answer(joining), nil
 }
 
-func (e *Event) toAPI(details SportDetails) *EventAPIDecorator {
-	ar := &AttendanceRepo{}
+// answer does the rest of ToAPI, which can't fail. For a change, joining is loaded in the same
+// transaction, so that a change that was saved is never answered with an error.
+func (e *Event) answer(joining *eventJoining) *EventAPIDecorator {
+	var ride *RideDetails
+	if e.Sport == SportRide {
+		rdr := &RideDetailsRepo{}
+		ride = rdr.ForEvent(e.ID)
+	}
+	return e.toAPI(ride, joining)
+}
+
+func (e *Event) toAPI(ride *RideDetails, joining *eventJoining) *EventAPIDecorator {
 	rr := &RatingRepo{}
 	ur := &UserRepo{}
-	or := &EventOptionRepo{}
 	pr := &PinAddressRepo{}
 	creator := ur.FindByID(fmt.Sprintf("%d", e.CreatorUserID))
 	creatorName := ""
@@ -121,12 +134,15 @@ func (e *Event) toAPI(details SportDetails) *EventAPIDecorator {
 		CreatorID:        e.CreatorUserID,
 		CreatorName:      creatorName,
 		CreatorAvatarURL: creatorAvatarURL,
-		AttendeeCount:    ar.CountForEvent(e.ID),
-		MaxAttendees:     e.MaxAttendees,
+		MaxAttendees:     legacyMax(e, joining.options),
 		CreatorRating:    rr.AverageForCreator(e.CreatorUserID),
-		Options:          or.ForEvent(e.ID),
+		Options:          textsAPI(joining.options),
+		SignUpOptions:    joining.optionsAPI(),
 	}
-	ret.setSportFields(e, details)
+	for _, count := range joining.counts {
+		ret.AttendeeCount += count
+	}
+	ret.setSportFields(e, SportDetails{Ride: ride, Padel: joining.padel})
 	return ret
 }
 
@@ -182,10 +198,15 @@ const (
 // If the creator already has an event with the same creation key, that one is
 // updated instead and created is false, or a RepeatError is returned. If the
 // creator's account no longer exists, the error is ErrUserDeleted. Either
-// everything is saved or nothing is.
-func (e *EventRepo) Create(event *Event, details SportDetails, options []string) (created bool, err error) {
+// everything is saved or nothing is. The answer is the event for the client.
+func (e *EventRepo) Create(event *Event, details SportDetails, signUp SignUp) (answer *EventAPIDecorator, created bool, err error) {
+	var joining *eventJoining
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := keepUser(tx, event.CreatorUserID); err != nil {
+			return err
+		}
+		options, err := signUp.resolve(&savedEvent{event: &Event{}}, event, details)
+		if err != nil {
 			return err
 		}
 		insert := tx
@@ -199,24 +220,36 @@ func (e *EventRepo) Create(event *Event, details SportDetails, options []string)
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return repeatCreate(tx, event, func() error { return updateEvent(tx, event, details, options) })
+			err := repeatCreate(tx, event, func(existing *Event) error { return updateEvent(tx, existing, event, details, signUp) })
+			if err != nil {
+				return err
+			}
+			joining, err = loadEventJoining(tx, event)
+			return err
 		}
 		if err := saveSportDetails(tx, event, details); err != nil {
 			return err
 		}
-		if err := replaceOptions(tx, event.ID, options); err != nil {
+		if err := saveOptions(tx, event.ID, options); err != nil {
 			return err
 		}
 		created = true
-		return attend(tx, event, event.CreatorUserID, nil)
+		if err := attend(tx, event, event.CreatorUserID, nil); err != nil {
+			return err
+		}
+		joining, err = loadEventJoining(tx, event)
+		return err
 	})
-	return created && err == nil, err
+	if err != nil {
+		return nil, false, err
+	}
+	return event.answer(joining), created, nil
 }
 
 // repeatCreate points event at the one already created with its key, and calls
 // update to save its details there. Attendance is left alone, as the creator may
 // have dropped out since.
-func repeatCreate(tx *gorm.DB, event *Event, update func() error) error {
+func repeatCreate(tx *gorm.DB, event *Event, update func(existing *Event) error) error {
 	existing := &Event{}
 	err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
 		First(existing, "creator_user_id = ? AND creation_key = ?", event.CreatorUserID, event.CreationKey).Error
@@ -235,7 +268,7 @@ func repeatCreate(tx *gorm.DB, event *Event, update func() error) error {
 		return ErrRepeatEdited
 	}
 	event.Model = existing.Model
-	if err := update(); err != nil {
+	if err := update(existing); err != nil {
 		return err
 	}
 	// Repeats don't count as edits.
@@ -245,18 +278,46 @@ func repeatCreate(tx *gorm.DB, event *Event, update func() error) error {
 // Update saves changes to an existing event and its options, and refreshes
 // event with the values as stored, which can differ slightly (e.g. in timestamp
 // precision). Either everything is saved or nothing is. It returns
-// gorm.ErrRecordNotFound if the event no longer exists.
-func (e *EventRepo) Update(event *Event, details SportDetails, options []string) error {
-	return db.Transaction(func(tx *gorm.DB) error {
-		return updateEvent(tx, event, details, options)
+// gorm.ErrRecordNotFound if the event no longer exists, and ErrUnknownOption or
+// ErrOptionsPerOption if the options can't be saved. The answer is the event for the client.
+func (e *EventRepo) Update(event *Event, details SportDetails, signUp SignUp) (answer *EventAPIDecorator, err error) {
+	var joining *eventJoining
+	err = db.Transaction(func(tx *gorm.DB) error {
+		// Nobody can join or change their option until this is done.
+		existing, err := lockEvent(tx, event.ID)
+		if err != nil {
+			return err
+		}
+		if err := updateEvent(tx, existing, event, details, signUp); err != nil {
+			return err
+		}
+		joining, err = loadEventJoining(tx, event)
+		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return event.answer(joining), nil
 }
 
-func updateEvent(tx *gorm.DB, event *Event, details SportDetails, options []string) error {
+// updateEvent does the work of Update, for an event that is locked.
+func updateEvent(tx *gorm.DB, existing, event *Event, details SportDetails, signUp SignUp) error {
+	saved, err := loadSaved(tx, existing)
+	if err != nil {
+		return err
+	}
+	options, err := signUp.resolve(saved, event, details)
+	if err != nil {
+		return err
+	}
+	return saveEvent(tx, event, details, saved.options, options)
+}
+
+func saveEvent(tx *gorm.DB, event *Event, details SportDetails, oldOptions, options []*EventOption) error {
 	// Columns are listed because GORM otherwise skips zero values.
 	result := tx.Model(event).
 		Clauses(clause.Returning{}).
-		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long", "MaxAttendees").
+		Select("Name", "Description", "StartTime", "Timezone", "DistanceKm", "PaceMinKm", "AllPaces", "Lat", "Long", "MaxAttendees", "PerOption").
 		Updates(event)
 	if result.Error != nil {
 		return result.Error
@@ -267,7 +328,11 @@ func updateEvent(tx *gorm.DB, event *Event, details SportDetails, options []stri
 	if err := saveSportDetails(tx, event, details); err != nil {
 		return err
 	}
-	return replaceOptions(tx, event.ID, options)
+	// People without an option get the first one as it was, before that can be another one.
+	if err := settleChoices(tx, event.ID, oldOptions); err != nil {
+		return err
+	}
+	return saveOptions(tx, event.ID, options)
 }
 
 // Filters narrows an event listing. The pace filters only affect runs, the speed
@@ -350,11 +415,11 @@ func (e *EventRepo) AllInBounds(b BoundingBox, f Filters) (Events, error) {
 
 // ValidateEvent validates the fields shared by all sports plus those specific to
 // the event's sport, trims the event's name, and tidies the details of a padel event.
-func ValidateEvent(e *Event, details SportDetails) error {
-	return validateEvent(e, details, false)
+func ValidateEvent(e *Event, details SportDetails, signUp SignUp) error {
+	return validateEvent(e, details, signUp, false)
 }
 
-func validateEvent(e *Event, details SportDetails, allowPast bool) error {
+func validateEvent(e *Event, details SportDetails, signUp SignUp, allowPast bool) error {
 	name, err := cleanName("event name", e.Name, maxNameLength)
 	if err != nil {
 		return err
@@ -369,8 +434,11 @@ func validateEvent(e *Event, details SportDetails, allowPast bool) error {
 	if !allowPast && e.StartTime.Before(time.Now()) {
 		return fmt.Errorf("start time must be in the future")
 	}
-	if e.MaxAttendees != nil && (*e.MaxAttendees < minMaxAttendees || *e.MaxAttendees > maxMaxAttendees) {
+	if e.MaxAttendees != nil && (*e.MaxAttendees < minFirstMax || *e.MaxAttendees > maxOptionMax) {
 		return ErrInvalidMaxAttendees
+	}
+	if err := signUp.validate(e.Sport); err != nil {
+		return err
 	}
 	switch e.Sport {
 	case SportRun:
@@ -378,7 +446,7 @@ func validateEvent(e *Event, details SportDetails, allowPast bool) error {
 	case SportRide:
 		return validateRideDetails(details.Ride)
 	case SportPadel:
-		return validatePadelDetails(details.Padel)
+		return validatePadelDetails(details.Padel, signUp.Options)
 	default:
 		return fmt.Errorf("sport must be one of %s", SportNames)
 	}

@@ -226,7 +226,13 @@ func getUserEvents(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load events"})
 		return
 	}
-	c.JSON(http.StatusOK, events.ToAPI())
+	answer, err := events.ToAPI()
+	if err != nil {
+		log.Printf("failed to load the events of user %d: %v", user.ID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load events"})
+		return
+	}
+	c.JSON(http.StatusOK, answer)
 }
 
 func deleteAccount(c *gin.Context) {

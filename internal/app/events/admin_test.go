@@ -181,7 +181,7 @@ func (a *adminTest) event(sport, name string, start time.Time, organiser *models
 		event.DistanceKm = 0
 	}
 	er := models.EventRepo{}
-	if _, err := er.Create(event, testDetails(), options); err != nil {
+	if _, _, err := er.Create(event, testDetails(), models.SignUp{Legacy: models.LegacySignUp{Texts: options}}); err != nil {
 		a.Fatal(err)
 	}
 	return event
@@ -343,7 +343,7 @@ func TestAdminEditsRun(t *testing.T) {
 	}
 	a.expectActions(fmt.Sprintf("edit run %d Hills: ", run.ID) + `{"all_paces":{"new":true,"old":false},` +
 		`"location":{"new":{"lat":40.4,"long":-3.7},"old":{"lat":51.5,"long":-0.1}},"name":{"new":"Flat","old":"Hills"},` +
-		`"options":{"new":["10 km"],"old":["5 km","10 km"]},"start_time":{"new":"2099-07-02T10:00:00+02:00","old":"2099-07-01T09:30:00+01:00"},` +
+		`"options":{"new":[{"id":2,"text":"10 km"}],"old":[{"id":1,"text":"5 km"},{"id":2,"text":"10 km"}]},"start_time":{"new":"2099-07-02T10:00:00+02:00","old":"2099-07-01T09:30:00+01:00"},` +
 		`"timezone":{"new":"Europe/Madrid","old":"Europe/London"}}`)
 	if sent := a.sentTo(); len(sent) > 0 {
 		t.Errorf("emailed %v", sent)
@@ -494,9 +494,9 @@ func TestChangesThatCannotBeRecordedAreNotMade(t *testing.T) {
 		t.Errorf("upload: got %d %s", w.Code, w.Body)
 	}
 
-	er, or := models.EventRepo{}, models.EventOptionRepo{}
+	er := models.EventRepo{}
 	saved, err := er.FindByID(fmt.Sprint(ride.ID))
-	if err != nil || saved.Name != "Loop" || len(or.ForEvent(ride.ID)) != 1 {
+	if err != nil || saved.Name != "Loop" || len(a.options(ride)) != 1 {
 		t.Errorf("the ride changed: %+v, %v", saved, err)
 	}
 	if details := (&models.RideDetailsRepo{}).ForEvent(ride.ID); details.RideType != "road" || details.RouteGPXKey != key || details.RoutePolyline == nil {

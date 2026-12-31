@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"slices"
@@ -44,10 +45,14 @@ type eventBody struct {
 	// PadelJSON is only read for padel, so that it can't make another sport's request invalid.
 	PadelJSON      json.RawMessage      `json:"padel"`
 	Padel          *models.PadelDetails `json:"-"` // padel only
-	Options        []string             `json:"options"`
 	StartTimeLocal string               `json:"start_time_local"`
 	CreationKey    *string              `json:"creation_key"` // only used when creating
-	MaxAttendees   maxAttendees         `json:"max_attendees"`
+	// SignUpOptions are ignored if there are options as well: websites from before Wivvus/web#82
+	// always send those, and send back everything else that a response has, even if they don't know it.
+	SignUpOptions json.RawMessage `json:"sign_up_options"`
+	Options       json.RawMessage `json:"options"`       // only for those websites
+	MaxAttendees  maxAttendees    `json:"max_attendees"` // only for those websites
+	signUp        models.SignUp
 }
 
 func (b *eventBody) details() models.SportDetails {
@@ -75,7 +80,7 @@ func bindEvent(ctx *gin.Context, sport string) *eventBody {
 	if body == nil {
 		return nil
 	}
-	if err := models.ValidateEvent(&body.Event, body.details()); err != nil {
+	if err := models.ValidateEvent(&body.Event, body.details(), body.signUp); err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return nil
 	}
@@ -98,7 +103,6 @@ func readEvent(ctx *gin.Context, sport string) *eventBody {
 	// Never trust a client-supplied ID: it could refer to someone else's event.
 	body.Event.Model = gorm.Model{}
 	body.Event.Sport = sport
-	body.Event.MaxAttendees = body.MaxAttendees.value
 	if sport != models.SportRun {
 		// Pace only applies to runs.
 		body.Event.PaceMinKm = 0
@@ -116,7 +120,48 @@ func readEvent(ctx *gin.Context, sport string) *eventBody {
 			}
 		}
 	}
+	if err := body.readSignUp(sport); err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return nil
+	}
 	return body
+}
+
+func (b *eventBody) readSignUp(sport string) (err error) {
+	if b.SignUpOptions != nil && b.Options == nil {
+		b.signUp.Options, err = models.ReadSignUpOptions(b.SignUpOptions, sport)
+		return err
+	}
+
+	b.Event.MaxAttendees = b.MaxAttendees.value
+	b.signUp.Legacy.KeepMax = !b.MaxAttendees.sent
+	if b.Options != nil {
+		if err := json.Unmarshal(b.Options, &b.signUp.Legacy.Texts); err != nil {
+			return err
+		}
+	}
+	if b.Padel != nil {
+		var sent struct {
+			PricePerPlayer json.RawMessage `json:"price_per_player"`
+		}
+		if json.Unmarshal(b.PadelJSON, &sent) != nil || sent.PricePerPlayer == nil {
+			return models.ErrPadelNoPrice
+		}
+	}
+	return nil
+}
+
+// refuseOptions sends an error response and returns true if the error is about the options.
+func refuseOptions(ctx *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, models.ErrUnknownOption):
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, models.ErrOptionsPerOption):
+		ctx.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		return false
+	}
+	return true
 }
 
 // rejectPast sends an error response and returns true if the event has already
@@ -144,7 +189,7 @@ func create(ctx *gin.Context, sport string) {
 	body.Event.CreationKey = body.CreationKey
 
 	er := models.EventRepo{}
-	created, err := er.Create(&body.Event, body.details(), body.Options)
+	answer, created, err := er.Create(&body.Event, body.details(), body.signUp)
 	var repeatErr models.RepeatError
 	if errors.As(err, &repeatErr) {
 		ctx.JSON(http.StatusConflict, gin.H{"error": repeatErr.Error()})
@@ -152,6 +197,9 @@ func create(ctx *gin.Context, sport string) {
 	}
 	if errors.Is(err, models.ErrUserDeleted) {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+		return
+	}
+	if refuseOptions(ctx, err) {
 		return
 	}
 	if err != nil {
@@ -166,13 +214,19 @@ func create(ctx *gin.Context, sport string) {
 	ctx.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "event received succesfully",
-		"event":   body.Event.ToAPI(),
+		"event":   answer,
 	})
 }
 
 func get(ctx *gin.Context) {
 	event := ctx.MustGet("event").(*models.Event)
-	ctx.JSON(http.StatusOK, event.ToAPI())
+	answer, err := event.ToAPI()
+	if err != nil {
+		log.Printf("failed to load %s %d: %v", event.Sport, event.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load " + models.EventNoun(event.Sport)})
+		return
+	}
+	ctx.JSON(http.StatusOK, answer)
 }
 
 func update(ctx *gin.Context) {
@@ -193,17 +247,18 @@ func update(ctx *gin.Context) {
 	}
 	body.Event.Model = existing.Model
 	body.Event.CreatorUserID = existing.CreatorUserID
-	if !body.MaxAttendees.sent {
-		body.Event.MaxAttendees = existing.MaxAttendees
-	}
 
 	er := models.EventRepo{}
-	respondToUpdate(ctx, &body.Event, er.Update(&body.Event, body.details(), body.Options))
+	answer, err := er.Update(&body.Event, body.details(), body.signUp)
+	respondToUpdate(ctx, &body.Event, answer, err)
 }
 
-func respondToUpdate(ctx *gin.Context, event *models.Event, err error) {
+func respondToUpdate(ctx *gin.Context, event *models.Event, answer *models.EventAPIDecorator, err error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
+		return
+	}
+	if refuseOptions(ctx, err) {
 		return
 	}
 	if err != nil {
@@ -211,7 +266,7 @@ func respondToUpdate(ctx *gin.Context, event *models.Event, err error) {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save " + models.EventNoun(event.Sport)})
 		return
 	}
-	ctx.JSON(http.StatusOK, event.ToAPI())
+	ctx.JSON(http.StatusOK, answer)
 }
 
 func delete(ctx *gin.Context) {
@@ -241,12 +296,13 @@ func attendees(ctx *gin.Context) {
 	user := ctx.MustGet("user").(*models.User)
 	event := ctx.MustGet("event").(*models.Event)
 	ar := models.AttendanceRepo{}
-	ctx.JSON(http.StatusOK, models.AttendeesResponse{
-		Attendees:    ar.AttendeesForEvent(event.ID),
-		IsAttending:  ar.IsAttending(event.ID, user.ID),
-		MyOptionID:   ar.MyOptionID(event.ID, user.ID),
-		MaxAttendees: event.MaxAttendees,
-	})
+	answer, err := ar.ForEvent(event, user.ID)
+	if err != nil {
+		log.Printf("failed to load who attends event %d: %v", event.ID, err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load who attends"})
+		return
+	}
+	ctx.JSON(http.StatusOK, answer)
 }
 
 func attend(ctx *gin.Context) {
@@ -259,16 +315,24 @@ func attend(ctx *gin.Context) {
 	var body struct {
 		OptionID *uint `json:"option_id"`
 	}
-	ctx.ShouldBindJSON(&body)
+	// No body at all is the same as no option.
+	if err := ctx.ShouldBindJSON(&body); err != nil && !errors.Is(err, io.EOF) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "the option must be the ID of one of the options, or empty"})
+		return
+	}
 
 	ar := models.AttendanceRepo{}
 	// Attending again only changes the chosen option.
 	alreadyAttending := ar.IsAttending(event.ID, user.ID)
+	var full models.FullError
 	if err := ar.Attend(event.ID, user.ID, body.OptionID); errors.Is(err, gorm.ErrRecordNotFound) {
 		ctx.JSON(http.StatusNotFound, gin.H{"error": "event not found"})
 		return
-	} else if errors.Is(err, models.ErrEventFull) {
-		ctx.JSON(http.StatusConflict, gin.H{"error": "this " + models.EventNoun(event.Sport) + " is full"})
+	} else if errors.As(err, &full) {
+		ctx.JSON(http.StatusConflict, gin.H{"error": full.Error()})
+		return
+	} else if errors.Is(err, models.ErrOptionGone) {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	} else if errors.Is(err, models.ErrUserDeleted) {
 		ctx.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
@@ -380,6 +444,10 @@ func list(ctx *gin.Context, sport string) {
 	} else {
 		events, err = er.All(f)
 	}
+	var answer []*models.EventAPIDecorator
+	if err == nil {
+		answer, err = events.ToAPI()
+	}
 	if err != nil {
 		what := "events"
 		if sport != "" {
@@ -390,5 +458,5 @@ func list(ctx *gin.Context, sport string) {
 		return
 	}
 
-	ctx.JSON(http.StatusOK, events.ToAPI())
+	ctx.JSON(http.StatusOK, answer)
 }

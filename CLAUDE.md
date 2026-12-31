@@ -64,8 +64,8 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 | `metrics/` | PostHog server-side event tracking |
 
 **Models pattern:**
-- Each domain type (`Event`, `User`, `Attendance`, `Rating`, `EventOption`, etc.) has a `*Repo` struct with methods that accept/return plain structs
-- `ToAPI()` methods produce API-safe decorator structs (e.g. `EventAPIDecorator`) that join related data — creator name/avatar, attendee count, creator rating, options
+- Each domain type (`Event`, `User`, `Attendance`, `Rating`, etc.) has a `*Repo` struct with methods that accept/return plain structs
+- `ToAPI()` methods produce API-safe decorator structs (e.g. `EventAPIDecorator`) that join related data — creator name/avatar, attendee count, creator rating, sign-up options
 - Never expose GORM model fields (like `DeletedAt`) directly in API responses
 
 **Auth flow:**
@@ -85,11 +85,11 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 
 **Sports:** `run`, `ride` and `padel` (`models.Sports`), decided by the route.
 - What only one sport has is in its own table and in an object with the name of the sport, in requests and responses: `ride` (`ride_details`) and `padel` (`padel_details`). `models.SportDetails` carries both. "Not a ride" doesn't mean a run: name the sport that something is for
-- `padel` has these fields. A request that leaves out `all_levels`, `court_booked` or `price_per_player` is refused, never taken as no or as null. Values that don't apply are ignored and emptied, whatever they are. Padel has no distance, pace or GPX route
+- `padel` has these fields. A request that leaves out `all_levels` or `court_booked` is refused, never taken as no or as null. Values that don't apply are ignored and emptied, whatever they are. Padel has no distance, pace or GPX route
   - `all_levels`, or else `level_min` and `level_max`, from 1.0 to 7.0 with at most one decimal
   - `duration_minutes`, from 30 to 480
   - `court_booked`, and if so `court_venue` (where, required) and `court_name` (which court, optional)
-  - `price_per_player`, null if there is no price, or else above 0 and up to 1,000 with at most two decimals, and its `currency` (`padelCurrencies`). A price of 0 is refused. Null means that there is nothing to pay if a court is booked, and otherwise that the price isn't known
+  - `currency` (`padelCurrencies`), of the prices of all sign-up options. It is required if any of them has a price, and emptied otherwise
   - Levels and prices are numeric columns, so that they are exact. More decimals are refused, not rounded
 - `GET /events` lists all sports, or the one in `sport`. `/runs` and `/rides` do the same for theirs. A filter only affects the sports that it applies to, and is ignored for the others: `min_pace` and `max_pace` runs, `min_speed`, `max_speed` and `ride_type` rides, `min_length` and `max_length` both of those, and `level` padel. The level is one number, which matches the events whose range includes it and those for all levels
 - Error texts name an event with `models.EventNoun`
@@ -101,9 +101,16 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - Deleting an upcoming event emails its organiser and everyone attending, one email per address. Edits, and deleting a past event, email nobody
 - `Attend` locks the event, so that nobody can join while it is being deleted and miss the email
 
-**Limit on the number of people:** `max_attendees` on every sport's events, from 2 to 10,000, or null for no limit. The organiser counts.
-- `Attend` checks it for new people only, under an exclusive lock on the event, and returns `ErrEventFull` (409). Count with `countForEvent`, so that "full" always matches the `attendee_count` that people see
-- An edit without `max_attendees` keeps the limit, as pages opened before it existed don't send it; `null` removes it. Lowering it removes nobody
+**Sign-up options:** `sign_up_options` in requests and responses (`models/event_option.go`), all the ways to join an event, in order. There is always at least one. If there is only one, its `text` can be empty, and then its `id` is null.
+- `max_attendees` is a maximum per option, or null for no limit: from 2 to 10,000 for the first, as the organiser takes it when creating the event, and from 1 for the others. There is no maximum for the whole event
+- `price_per_player` is only for padel, and refused for other sports. It is above 0 and up to 1,000 with at most two decimals, or null. Null means that there is nothing to pay if a court is booked, and otherwise that the price isn't known
+- A request that leaves out `text`, `max_attendees` or, for padel, `price_per_player` is refused, never taken as null
+- An edit replaces all options. Those with an `id` keep their people, whatever their new text; without one, an existing option with exactly the same text is kept. The people of a removed option move to the first. An `id` that isn't of this event is refused. An edit removes nobody, also if an option is then over its maximum
+- Someone who joins without choosing gets the first option, like the organiser on creating. Its ID is stored, so that they keep it when the options are reordered. An attendance only has no option if the option has no row, or in older data, where it counts towards the first (`chosenOption`); an edit stores the first option for those before it changes anything (`settleChoices`). `my_option_id` is the option that someone counts towards, and null if that has no ID. `attendee_count` is per option in `sign_up_options`, and for everyone in the event
+- `Attend` checks the option and its maximum under an exclusive lock on the event, for new people and for those who switch. It returns a `FullError` (409) or `ErrOptionGone` (400), and then changes nothing
+- The first option's maximum and price are stored in `events.max_attendees` and `padel_details.price_per_player`, and the others' in `event_options`. An option without a text has no row there. Always load options with `loadOptions`
+- Never answer with options that couldn't be loaded: edit forms send them back, which would delete the real ones. `ToAPI` returns an error for that (500). The answer to a create or edit is loaded in the same transaction (`loadEventJoining`), so that a change that was saved is never answered with an error
+- **Older websites** (from before Wivvus/web#82) use `options` (texts), `max_attendees` and `padel.price_per_player` instead, and send back everything else that a response has. So a request with `options` is read as theirs, and `sign_up_options` is then ignored: newer websites must leave out `options`. Their maximum is for the first option and their price for all. If the options were saved with their own maximum and price (`Event.PerOption`), such a request can only leave them as they are, and is otherwise refused with 409. `models/legacy_sign_up.go` has this code, and says what to do before removing it
 
 **Managing users as an admin** (`app/events/admin_users.go`, `models/admin_user.go`):
 - `POST /admin/users/search` lists all users in pages, with `page` and `per_page` in the address. The search is `q` in the body, because the address of each request is logged and people search by email address. Keep email addresses out of addresses and logs
@@ -117,7 +124,7 @@ Both repos use `upstream` as the remote name → `git push upstream main`
 - Save it with `recordAdminAction` in the same transaction as the change, so that a change that can't be recorded isn't made. An edit that changes nothing isn't recorded
 - `created_at`; `admin_user_id`, `admin_name` and `admin_email` as they were at the time, as the account may be deleted later
 - `action` (`edit` or `delete`), `target_kind` (`run`, `ride`, `padel` or `user`; other kinds can be added), `target_id`, and `target_name` from before the change
-- `changes`: JSON with only the changed fields, such as `{"name": {"old": "Hills", "new": "Flat"}}`. A GPX route is only `{"gpx_route": "added"}`, `"replaced"` or `"removed"`. For a deleted user it is the `events` deleted with them, each with `id`, `sport` and `name`. Never put a route, its file key, a user's email address, or who attends in it
+- `changes`: JSON with only the changed fields, such as `{"name": {"old": "Hills", "new": "Flat"}}`. If anything about the `options` changed, both have all options with their `id`, `text`, `max_attendees` and `price_per_player`, without the values that are null. A GPX route is only `{"gpx_route": "added"}`, `"replaced"` or `"removed"`. For a deleted user it is the `events` deleted with them, each with `id`, `sport` and `name`. Never put a route, its file key, a user's email address, or who attends in it
 
 **Database:**
 - PostgreSQL via GORM

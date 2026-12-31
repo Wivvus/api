@@ -36,7 +36,7 @@ func readPadel(t *testing.T, changes map[string]string) (*PadelDetails, error) {
 	}
 	padel := &PadelDetails{}
 	if err = json.Unmarshal(body, padel); err == nil {
-		err = ValidateEvent(validEvent(SportPadel), SportDetails{Padel: padel})
+		err = ValidateEvent(validEvent(SportPadel), SportDetails{Padel: padel}, SignUp{})
 	}
 	return padel, err
 }
@@ -48,7 +48,6 @@ func TestValidatePadelDetails(t *testing.T) {
 		levelOrder = "the lowest level can't be above the highest level"
 		duration   = "length must be a whole number of minutes between 30 and 480"
 		booked     = "say whether a court is booked"
-		noPrice    = "say what the price per player is, or leave it empty"
 		price      = "price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty"
 		currency   = "currency must be one of EUR, GBP, USD, CHF, SEK, NOK, DKK, PLN, MAD"
 		required   = "padel details are required"
@@ -123,7 +122,6 @@ func TestValidatePadelDetails(t *testing.T) {
 		{"court_name", `"3\n4"`, "court name can't contain line breaks or control characters"},
 		{"court_name", `3`, "court name must be text"},
 		{"price_per_player", `null`, ""},
-		{"price_per_player", ``, noPrice},
 		{"price_per_player", `0.01`, ""},
 		{"price_per_player", `6.55`, ""},
 		{"price_per_player", `1e1`, ""},
@@ -158,7 +156,7 @@ func TestValidatePadelDetails(t *testing.T) {
 			t.Errorf("%s = %s: got %q, want %q", tt.field, tt.value, errorText(err), tt.want)
 		}
 	}
-	if err := ValidateEvent(validEvent(SportPadel), SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}}); errorText(err) != required {
+	if err := ValidateEvent(validEvent(SportPadel), SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}}, SignUp{}); errorText(err) != required {
 		t.Errorf("without details: %v", err)
 	}
 	for _, body := range []string{`"all"`, `[]`, `7`} {
@@ -230,7 +228,7 @@ func TestPadelDetailsAreTidied(t *testing.T) {
 	padel := validPadel()
 	padel.AllLevels, padel.CourtBooked, padel.PricePerPlayer = ptr(true), ptr(false), nil
 	want := &PadelDetails{AllLevels: ptr(true), DurationMinutes: 90, CourtBooked: ptr(false)}
-	if err := ValidateEvent(validEvent(SportPadel), SportDetails{Padel: padel}); err != nil || !reflect.DeepEqual(padel, want) {
+	if err := ValidateEvent(validEvent(SportPadel), SportDetails{Padel: padel}, SignUp{}); err != nil || !reflect.DeepEqual(padel, want) {
 		t.Errorf("got %+v, %v, want %+v", padel, err, want)
 	}
 }
@@ -260,34 +258,43 @@ func TestPadelAPIOutput(t *testing.T) {
 	}
 }
 
+func padelOf(t *testing.T, eventID uint) *PadelDetails {
+	t.Helper()
+	padel, err := loadPadelDetails(db, eventID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return padel[eventID]
+}
+
 func TestRepeatedCreatePadel(t *testing.T) {
 	connectPostgres(t)
-	er, pr := EventRepo{}, PadelDetailsRepo{}
+	er := EventRepo{}
 	newPadel := func(name string) *Event {
 		event := newRun(1, testKey, name)
 		event.Sport = SportPadel
 		return event
 	}
 	first := newPadel("Monday game")
-	if _, err := er.Create(first, SportDetails{Padel: validPadel()}, nil); err != nil {
+	if _, _, err := er.Create(first, SportDetails{Padel: validPadel()}, SignUp{}); err != nil {
 		t.Fatal(err)
 	}
 	again := newPadel("Friday game")
 	changed := &PadelDetails{AllLevels: ptr(true), DurationMinutes: 60, CourtBooked: ptr(false)}
-	if created, err := er.Create(again, SportDetails{Padel: changed}, nil); created || err != nil || again.ID != first.ID {
+	if _, created, err := er.Create(again, SportDetails{Padel: changed}, SignUp{}); created || err != nil || again.ID != first.ID {
 		t.Fatalf("Create = %v, %v with ID %d, want false, nil with ID %d", created, err, again.ID, first.ID)
 	}
-	if got := pr.ForEvent(first.ID); !reflect.DeepEqual(got, changed) {
+	if got := padelOf(t, first.ID); !reflect.DeepEqual(got, changed) {
 		t.Errorf("changed details weren't saved: %+v", got)
 	}
 
-	if err := er.Update(again, SportDetails{Padel: validPadel()}, nil); err != nil {
+	if _, err := er.Update(again, SportDetails{Padel: validPadel()}, SignUp{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := er.Create(newPadel("Monday game"), SportDetails{Padel: changed}, nil); err != ErrRepeatEdited {
+	if _, _, err := er.Create(newPadel("Monday game"), SportDetails{Padel: changed}, SignUp{}); err != ErrRepeatEdited {
 		t.Errorf("repeat after an edit: %v", err)
 	}
-	if got, want := pr.ForEvent(first.ID), validPadel(); got.EventID != first.ID || !reflect.DeepEqual(got.ToAPI(), want.ToAPI()) {
+	if got, want := padelOf(t, first.ID), validPadel(); got.EventID != first.ID || !reflect.DeepEqual(got.ToAPI(), want.ToAPI()) {
 		t.Errorf("the repeat undid the edit: %+v", got)
 	}
 }

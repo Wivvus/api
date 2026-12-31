@@ -116,17 +116,11 @@ func TestRepeatedCreateChangesTheLimit(t *testing.T) {
 func TestFullEvent(t *testing.T) {
 	everySport(t, func(a *adminTest, sport string) {
 		ana, bo, cy := a.user("Ana", "ana@example.com"), a.user("Bo", "bo@example.com"), a.user("Cy", "cy@example.com")
-		event := a.limited(sport, 2, ana, "Short", "Long")
+		event := a.limited(sport, 2, ana)
 		attend := path(event) + "/attend"
-		long := (&models.EventOptionRepo{}).ForEvent(event.ID)[1].ID
 		a.send(bo, http.MethodPost, attend, "{}", http.StatusOK)
 		a.expectFull(cy, event)
 		a.expectLimit(event, 2, "2")
-
-		a.send(bo, http.MethodPost, attend, fmt.Sprintf(`{"option_id":%d}`, long), http.StatusOK)
-		if id := (&models.AttendanceRepo{}).MyOptionID(event.ID, bo.ID); id == nil || *id != long {
-			a.Error("the option didn't change")
-		}
 
 		// The organiser needs a free place too after leaving.
 		a.send(ana, http.MethodDelete, attend, "", http.StatusOK)
@@ -178,12 +172,15 @@ func TestAdminChangesTheLimit(t *testing.T) {
 			a.send(a.admin, http.MethodPut, "/admin"+path(event), form(event, futureClock, changes), http.StatusOK)
 		}
 		a.expectLimit(event, 1, "null")
-		prefix := fmt.Sprintf("edit %s %d ", sport, event.ID)
+		prefix, price, only := fmt.Sprintf("edit %s %d ", sport, event.ID), "", ""
+		if sport == models.SportPadel {
+			price, only = `,"price_per_player":6.5`, `"price_per_player":6.5,`
+		}
 		a.expectActions(
-			prefix+`Loop: {"max_attendees":{"new":8,"old":null}}`,
-			prefix+`Loop: {"max_attendees":{"new":5,"old":8}}`,
+			prefix+`Loop: {"options":{"new":[{"max_attendees":8`+price+`,"text":""}],"old":[{`+only+`"text":""}]}}`,
+			prefix+`Loop: {"options":{"new":[{"max_attendees":5`+price+`,"text":""}],"old":[{"max_attendees":8`+price+`,"text":""}]}}`,
 			prefix+`Loop: {"name":{"new":"Lap","old":"Loop"}}`,
-			prefix+`Lap: {"max_attendees":{"new":null,"old":5}}`,
+			prefix+`Lap: {"options":{"new":[{`+only+`"text":""}],"old":[{"max_attendees":5`+price+`,"text":""}]}}`,
 		)
 	})
 }
@@ -246,12 +243,20 @@ func TestLastPlace(t *testing.T) {
 // waitForBlocked returns when something waits for the transaction.
 func (a *adminTest) waitForBlocked(tx *gorm.DB) {
 	a.Helper()
+	a.waitForAllBlocked(tx, 1)
+}
+
+// waitForAllBlocked returns when that many requests wait for the transaction, or for each other.
+func (a *adminTest) waitForAllBlocked(tx *gorm.DB, requests int) {
+	a.Helper()
 	var pid int
 	if err := tx.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
 		a.Fatal(err)
 	}
-	for waiting, start := 0, time.Now(); waiting == 0; time.Sleep(5 * time.Millisecond) {
-		if err := a.db.Raw("SELECT COUNT(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))", pid).Scan(&waiting).Error; err != nil {
+	for waiting, start := 0, time.Now(); waiting < requests; time.Sleep(5 * time.Millisecond) {
+		if err := a.db.Raw(`WITH RECURSIVE blocked AS (SELECT ?::int AS pid
+			UNION SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY(pg_blocking_pids(a.pid)))
+			SELECT COUNT(*) - 1 FROM blocked`, pid).Scan(&waiting).Error; err != nil {
 			a.Fatal(err)
 		}
 		if time.Since(start) > 10*time.Second {
@@ -299,7 +304,10 @@ func TestJoiningDuringOtherChanges(t *testing.T) {
 	slots := make(chan struct{}, 20) // Postgres has a limited number of connections
 	for round := range 12 {
 		ana := a.user("Ana", fmt.Sprintf("ana%d@example.com", round))
-		events := []*models.Event{a.limited(models.SportRun, limit, ana, "Short", "Long"), a.limited(models.SportRide, limit, ana, "Short", "Long")}
+		events := []*models.Event{a.event(models.SportRun, "Loop", futureStart, ana), a.event(models.SportRide, "Loop", futureStart, ana)}
+		for _, event := range events {
+			a.signUp(ana, event, option{"text": "Short", "max_attendees": limit}, option{"text": "Long", "max_attendees": limit})
+		}
 		users := []*models.User{}
 		for i := range 8 {
 			users = append(users, a.user("Bo", fmt.Sprintf("bo%d-%d@example.com", round, i)))
@@ -320,7 +328,7 @@ func TestJoiningDuringOtherChanges(t *testing.T) {
 		}
 		for i, user := range users {
 			for j, event := range events {
-				option := (&models.EventOptionRepo{}).ForEvent(event.ID)[(i+j)%2].ID
+				option := *a.options(event)[(i+j)%2].ID
 				request(user, http.MethodPost, path(event)+"/attend", fmt.Sprintf(`{"option_id":%d}`, option), http.StatusConflict, http.StatusUnauthorized)
 				request(user, http.MethodPost, path(event)+"/attend", "{}", http.StatusConflict, http.StatusUnauthorized)
 				if i%2 == 0 {
@@ -333,15 +341,18 @@ func TestJoiningDuringOtherChanges(t *testing.T) {
 		}
 		for i := range 3 {
 			for _, event := range events {
-				changes := map[string]any{"max_attendees": limit - i, "options": []string{fmt.Sprint(i), "Long"}}
-				request(ana, http.MethodPut, path(event), form(event, futureClock, changes))
-				request(a.admin, http.MethodPut, "/admin"+path(event), form(event, futureClock, changes))
+				short, long := a.options(event)[0], a.options(event)[1]
+				body := signUpForm(event, option{"id": short.ID, "text": fmt.Sprint(i), "max_attendees": limit - i}, option{"id": long.ID, "text": "Long", "max_attendees": limit - i})
+				request(ana, http.MethodPut, path(event), body)
+				request(a.admin, http.MethodPut, "/admin"+path(event), body)
 			}
 		}
 		wg.Wait()
 		for _, event := range events {
-			if n := (&models.AttendanceRepo{}).CountForEvent(event.ID); n > limit {
-				t.Errorf("%d people joined, and the limit was at most %d", n, limit)
+			for _, o := range a.options(event) {
+				if o.AttendeeCount > limit {
+					t.Errorf("%d people have %q, and the limit was at most %d", o.AttendeeCount, o.Text, limit)
+				}
 			}
 		}
 

@@ -34,7 +34,7 @@ func TestListsSoonestFirst(t *testing.T) {
 			Model: gorm.Model{ID: id}, Sport: sport, Name: name, StartTime: time.Date(2099, 6, day, 9, 0, 0, 0, time.UTC), Timezone: "UTC",
 			DistanceKm: 10, PaceMinKm: 5, Location: models.Location{Lat: lat, Long: -0.1}, CreatorUserID: 1,
 		}
-		if _, err := er.Create(event, testDetails(), nil); err != nil {
+		if _, _, err := er.Create(event, testDetails(), models.SignUp{}); err != nil {
 			t.Fatal(err)
 		}
 	}

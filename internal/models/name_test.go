@@ -125,7 +125,7 @@ func TestValidateEventName(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(sport+" "+tt.name, func(t *testing.T) {
 				event := &Event{Sport: sport, Name: tt.name, Location: Location{Lat: 51.5, Long: -0.1}, StartTime: time.Now().Add(time.Hour)}
-				err := ValidateEvent(event, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}, Padel: validPadel()})
+				err := ValidateEvent(event, SportDetails{Ride: &RideDetails{RideType: RideTypeRoad}, Padel: validPadel()}, SignUp{})
 				if tt.wantErr != "" {
 					if err == nil || err.Error() != tt.wantErr {
 						t.Errorf("ValidateEvent error = %v, want %q", err, tt.wantErr)

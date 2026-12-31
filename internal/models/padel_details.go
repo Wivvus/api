@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"math"
 	"slices"
 	"strings"
@@ -36,7 +35,7 @@ var (
 	errPadelCourtBooked = errors.New("say whether a court is booked")
 	errPadelCourtVenue  = errors.New("court venue must be text")
 	errPadelCourtName   = errors.New("court name must be text")
-	errPadelNoPrice     = errors.New("say what the price per player is, or leave it empty")
+	ErrPadelNoPrice     = errors.New("say what the price per player is, or leave it empty")
 	errPadelPrice       = errors.New("price per player must be a number above 0 and up to 1,000, with at most two decimals, or empty")
 	errPadelCurrency    = fmt.Errorf("currency must be one of %s", strings.Join(padelCurrencies, ", "))
 )
@@ -50,10 +49,12 @@ type PadelDetails struct {
 	LevelMax        *float64 `gorm:"type:numeric(2,1)"`
 	DurationMinutes int      `gorm:"not null"`
 	CourtBooked     *bool    `gorm:"not null"`
-	CourtVenue      string   `gorm:"not null"`          // where, such as a club; empty if no court is booked
-	CourtName       string   `gorm:"not null"`          // which court, if that is known
-	PricePerPlayer  *float64 `gorm:"type:numeric(6,2)"` // nil means nothing to pay if a court is booked, and otherwise that the price isn't known
-	Currency        string   `gorm:"not null"`          // empty without a price
+	CourtVenue      string   `gorm:"not null"` // where, such as a club; empty if no court is booked
+	CourtName       string   `gorm:"not null"` // which court, if that is known
+	// PricePerPlayer is for the first option, and EventOption has the others, unless Event.PerOption
+	// is false. Nil means nothing to pay if a court is booked, and otherwise that the price isn't known.
+	PricePerPlayer *float64 `gorm:"type:numeric(6,2)"`
+	Currency       string   `gorm:"not null"` // of all options; empty if none has a price
 }
 
 // UnmarshalJSON explains values of the wrong type in words that people understand. It
@@ -92,12 +93,8 @@ func (p *PadelDetails) UnmarshalJSON(data []byte) error {
 		read(sent.CourtName, &p.CourtName, errPadelCourtName)
 	}
 	read(sent.PricePerPlayer, &p.PricePerPlayer, errPadelPrice)
-	if p.PricePerPlayer != nil {
-		read(sent.Currency, &p.Currency, errPadelCurrency)
-	}
-	// Null means that there is no price, but a field that was left out or misspelled doesn't.
-	if err == nil && sent.PricePerPlayer == nil {
-		err = errPadelNoPrice
+	if json.Unmarshal(sent.Currency, &p.Currency) != nil {
+		p.Currency = "" // only refused if there is a price, which can also be in the options
 	}
 	return err
 }
@@ -110,7 +107,7 @@ type PadelDetailsAPI struct {
 	CourtBooked     *bool    `json:"court_booked"`
 	CourtVenue      string   `json:"court_venue"`
 	CourtName       string   `json:"court_name"`
-	PricePerPlayer  *float64 `json:"price_per_player"` // null means nothing to pay if a court is booked, and otherwise that the price isn't known
+	PricePerPlayer  *float64 `json:"price_per_player"` // of the first option, only for older websites
 	Currency        string   `json:"currency"`
 }
 
@@ -128,27 +125,20 @@ func (p *PadelDetails) ToAPI() *PadelDetailsAPI {
 	}
 }
 
-type PadelDetailsRepo struct{}
-
-func (r *PadelDetailsRepo) ForEvent(eventID uint) *PadelDetails {
-	return r.ForEvents([]uint{eventID})[eventID]
-}
-
-// ForEvents returns the padel details for several events, keyed by event ID.
-func (r *PadelDetailsRepo) ForEvents(eventIDs []uint) map[uint]*PadelDetails {
+// loadPadelDetails returns the padel details of events, keyed by event ID.
+func loadPadelDetails(tx *gorm.DB, eventIDs ...uint) (map[uint]*PadelDetails, error) {
 	byEvent := map[uint]*PadelDetails{}
 	if len(eventIDs) == 0 {
-		return byEvent
+		return byEvent, nil
 	}
 	var found []*PadelDetails
-	if err := db.Where("event_id IN ?", eventIDs).Find(&found).Error; err != nil {
-		log.Printf("failed to load padel details for %d events: %v", len(eventIDs), err)
-		return byEvent
+	if err := tx.Where("event_id IN ?", eventIDs).Find(&found).Error; err != nil {
+		return nil, fmt.Errorf("failed to load padel details: %w", err)
 	}
 	for _, padel := range found {
 		byEvent[padel.EventID] = padel
 	}
-	return byEvent
+	return byEvent, nil
 }
 
 // savePadelDetails creates or updates an event's padel details, including zero values.
@@ -169,8 +159,14 @@ func hasDecimals(number float64, decimals int) bool {
 	return math.Round(number*factor)/factor == number
 }
 
-// validatePadelDetails also trims the texts, and removes the values that don't apply.
-func validatePadelDetails(p *PadelDetails) error {
+// isPrice reports whether the number is a price that an option can have.
+func isPrice(price float64) bool {
+	return price > 0 && price <= maxPricePerPlayer && hasDecimals(price, 2)
+}
+
+// validatePadelDetails also trims the texts, and removes the values that don't apply. The prices
+// are those of the options, if there are any, and they must be valid.
+func validatePadelDetails(p *PadelDetails, options []*EventOption) error {
 	if p == nil {
 		return errPadelRequired
 	}
@@ -206,11 +202,15 @@ func validatePadelDetails(p *PadelDetails) error {
 	} else {
 		p.CourtVenue, p.CourtName = "", ""
 	}
-	if p.PricePerPlayer == nil {
+	if len(options) > 0 {
+		p.PricePerPlayer = options[0].PricePerPlayer
+	}
+	priced := slices.ContainsFunc(options, func(o *EventOption) bool { return o.PricePerPlayer != nil })
+	if p.PricePerPlayer == nil && !priced {
 		p.Currency = ""
 		return nil
 	}
-	if price := *p.PricePerPlayer; price <= 0 || price > maxPricePerPlayer || !hasDecimals(price, 2) {
+	if p.PricePerPlayer != nil && !isPrice(*p.PricePerPlayer) {
 		return errPadelPrice
 	}
 	if !slices.Contains(padelCurrencies, p.Currency) {
